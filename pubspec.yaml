@@ -7,3 +7,5 @@ workspace:
   - packages/core
   - packages/source_rss
   - packages/persistence
+  - packages/content_processing
+  - packages/content_export

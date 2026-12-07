@@ -1,0 +1,12 @@
+name: shard_content_export
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+dependencies:
+  crypto: 3.0.6
+  path: 1.9.1
+  shard_content_processing: any
+dev_dependencies:
+  test: ^1.25.0
