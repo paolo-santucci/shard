@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -7,6 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shard_core/shard_core.dart' show webUri;
 import 'package:shard_persistence/shard_persistence.dart';
+import 'package:shard_content_processing/shard_content_processing.dart' show extractArticle, formatFeedContent;
+import 'package:shard_content_export/shard_content_export.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:shard_source_rss/shard_source_rss.dart';
 
 import 'l10n/generated/app_localizations.dart';
@@ -25,6 +30,13 @@ final subscriptionsProvider = StreamProvider((ref) {
 });
 final membershipsProvider = StreamProvider((ref) {
   return ref.watch(databaseProvider).watchMemberships();
+});
+
+final articleProvider = StreamProvider.family((ref, String id) {
+  return ref.watch(databaseProvider).watchArticle(id);
+});
+final searchProvider = StreamProvider.family((ref, String query) {
+  return ref.watch(databaseProvider).searchIds(query);
 });
 
 Future<void> main() async {
@@ -73,6 +85,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     with WidgetsBindingObserver {
   final _client = PublicFeedClient();
   CancelToken? _request;
+  CancelToken? _articleRequest;
+  DateTime? _hiddenAt;
+  String _query = '';
+  bool _articleLoading = false;
+  bool _showFeed = false;
+  bool _exporting = false;
   bool _active = true;
   bool _refreshing = false;
   bool _cancelled = false;
@@ -84,6 +102,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_autoRefresh());
+    });
   }
 
   @override
@@ -91,8 +112,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _active = state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
     if (!_active) {
+      _hiddenAt ??= DateTime.now();
       _cancelled = true;
       _request?.cancel();
+      _articleRequest?.cancel();
+    } else if (state == AppLifecycleState.resumed && _hiddenAt != null) {
+      final elapsed = DateTime.now().difference(_hiddenAt!);
+      _hiddenAt = null;
+      if (elapsed >= const Duration(minutes: 5)) unawaited(_autoRefresh());
     }
   }
 
@@ -100,6 +127,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _request?.cancel();
+    _articleRequest?.cancel();
     _client.close();
     super.dispose();
   }
@@ -135,7 +163,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _message(labels.invalidUrl);
       return;
     }
-    await _refresh([uri]);
+    await _refresh([uri], discover: true);
   }
 
   void _message(String value) {
@@ -143,21 +171,62 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
   }
 
-  Future<void> _refresh(List<Uri> urls) async {
+  Future<void> _autoRefresh() async {
+    if (!mounted || !_active || _refreshing) return;
+    try {
+      final db = ref.read(databaseProvider);
+      final sources = await db.getSubscriptions();
+      if (!mounted || !_active) return;
+      final now = DateTime.now().toUtc();
+      final due = sources.where((s) {
+        final minimum = Duration(minutes: s.sourceType == 'youtube' ? 10 : 5);
+        return s.enabled && (s.lastRefresh == null ||
+          now.difference(s.lastRefresh!) >= minimum);
+      }).map((s) => Uri.parse(s.url)).toList();
+      await _refresh(due);
+      if (mounted && _active) {
+        final configured = int.tryParse(await db.getSetting('retention_days') ?? '') ?? 90;
+        if (configured > 0) {
+          await db.applyRetention(now.subtract(Duration(days: configured)));
+        }
+      }
+    } catch (_) {
+      if (mounted) _message(AppLocalizations.of(context)!.refreshFailed);
+    }
+  }
+
+  Future<void> _refresh(List<Uri> urls, {bool discover = false}) async {
     if (_refreshing || !_active || urls.isEmpty) return;
     final labels = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
     _cancelled = false;
     setState(() => _refreshing = true);
     try {
-      // Deliberately serial during the initial foreground spike.
-      for (final uri in urls) {
+      final previous = {for (final s in await db.getSubscriptions()) s.url: s};
+      for (final uri in urls.toSet()) {
         if (!_active || !mounted || _cancelled) break;
+        final subscription = previous[uri.toString()];
+        final now = DateTime.now().toUtc();
+        if (subscription?.blockedUntil != null &&
+            now.isBefore(subscription!.blockedUntil!)) continue;
         final token = CancelToken();
         _request = token;
         try {
-          final page = await _client.fetch(uri, token);
-          if (_active && !token.isCancelled) await db.storePage(uri, page);
+          final result = await _client.fetchConditional(
+            uri, token,
+            etag: subscription?.etag,
+            lastModified: subscription?.lastModified,
+            discover: discover && subscription == null,
+          );
+          if (!_active || token.isCancelled) continue;
+          if (result.page != null) {
+            await db.storePage(
+              subscription == null ? result.uri : uri, result.page!,
+              etag: result.etag, lastModified: result.lastModified,
+            );
+          } else if (subscription != null) {
+            await db.markRefreshed(subscription.id);
+          }
         } catch (_) {
           if (!token.isCancelled) _message(labels.refreshFailed);
         }
@@ -169,8 +238,200 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _open(FeedEntry entry) async {
-    setState(() => _selectedId = entry.id);
-    await _write(() => ref.read(databaseProvider).setRead(entry.id, true));
+    _articleRequest?.cancel();
+    setState(() {
+      _selectedId = entry.id;
+      _articleLoading = false;
+      _showFeed = false;
+    });
+    final db = ref.read(databaseProvider);
+    await _write(() => db.setRead(entry.id, true));
+    if (!mounted || !_active || entry.kind != 'article' || _selectedId != entry.id) return;
+    final uri = webUri(entry.url);
+    if (uri == null) return;
+    final cached = await db.getArticle(entry.id);
+    if (!mounted || !_active || _selectedId != entry.id || cached != null) return;
+    final token = CancelToken();
+    _articleRequest = token;
+    setState(() => _articleLoading = true);
+    try {
+      final page = await _client.fetchArticle(uri, token);
+      final article = extractArticle(page.markup, page.uri);
+      if (article != null && !token.isCancelled && _active) {
+        await db.storeArticle(entry.id, article.markdown, article.plainText, article.canonicalUrl);
+      }
+    } catch (_) {
+      // The cached feed preview remains readable.
+    } finally {
+      if (mounted && identical(_articleRequest, token)) {
+        _articleRequest = null;
+        setState(() => _articleLoading = false);
+      }
+    }
+  }
+
+  Future<void> _openExternal(String? raw) async {
+    final url = webUri(raw);
+    if (url == null || !await launchUrl(url, mode: LaunchMode.externalApplication)) {
+      if (mounted) _message(AppLocalizations.of(context)!.unavailable);
+    }
+  }
+
+  Future<void> _settings() async {
+    final labels = AppLocalizations.of(context)!;
+    final db = ref.read(databaseProvider);
+    var path = await db.getSetting('vault_path') ?? '';
+    var retention = await db.getSetting('retention_days') ?? '90';
+    if (!mounted) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(labels.settings),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(initialValue: path,
+              decoration: InputDecoration(labelText: labels.vaultPath),
+              onChanged: (v) => path = v),
+            TextFormField(initialValue: retention,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: labels.retention),
+              onChanged: (v) => retention = v),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.confirm)),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final days = int.tryParse(retention);
+    if (days == null || days < 0 || days > 36500 ||
+        (path.trim().isNotEmpty && !await Directory(path.trim()).exists())) {
+      _message(labels.settingsInvalid);
+      return;
+    }
+    await _write(() async {
+      await db.setSetting('vault_path', path.trim());
+      await db.setSetting('retention_days', days.toString());
+    });
+  }
+
+  Future<void> _export(FeedEntry entry, String sourceName) async {
+    if (_exporting) return;
+    final labels = AppLocalizations.of(context)!;
+    final db = ref.read(databaseProvider);
+    setState(() => _exporting = true);
+    try {
+      final vault = await db.getSetting('vault_path');
+      if (!mounted) return;
+      if (vault == null || vault.isEmpty) {
+        _message(labels.chooseVault);
+        return;
+      }
+      final article = await db.getArticle(entry.id);
+      if (!mounted) return;
+      final url = webUri(entry.url);
+      final source = entry.kind == 'video' ? ExportSource.youtube : ExportSource.rss;
+      final fallback = formatFeedContent(entry.feedContent,
+        url ?? Uri.parse('https://invalid.invalid/')).markdown;
+      var tags = '';
+      var includeNotes = false;
+      var openAfter = false;
+      var title = entry.title;
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: Text(labels.export),
+            content: SingleChildScrollView(child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (article == null) Text(labels.partialExport),
+                TextFormField(initialValue: title,
+                  decoration: InputDecoration(labelText: labels.noteTitle),
+                  onChanged: (v) => title = v),
+                TextFormField(decoration: InputDecoration(labelText: labels.tags),
+                  onChanged: (v) => tags = v),
+                CheckboxListTile(
+                  title: Text(labels.personalNotes),
+                  value: includeNotes,
+                  onChanged: (v) => update(() => includeNotes = v ?? false),
+                ),
+                CheckboxListTile(
+                  title: Text(labels.openAfter),
+                  value: openAfter,
+                  onChanged: (v) => update(() => openAfter = v ?? false),
+                ),
+              ],
+            )),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.cancel)),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.export)),
+            ],
+          ),
+        ),
+      );
+      if (accepted != true || !mounted || title.trim().isEmpty) return;
+      final document = ExportDocument(
+        id: entry.id,
+        title: title.trim(),
+        sourceName: sourceName,
+        source: source,
+        markdown: (article?.markdown ?? fallback) +
+            (url == null ? '' : '\n\n' + url.toString()),
+        status: article == null ? 'partial' : 'extracted',
+        url: url,
+        publishedAt: entry.publishedAt,
+        author: entry.author,
+        tags: tags.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
+      );
+      final exporter = VaultExporter(Directory(vault));
+      ExportResult result;
+      try {
+        result = await exporter.write(document, personalNotes: includeNotes);
+      } on ExistingNote catch (existing) {
+        if (!mounted) return;
+        final policy = await showDialog<String>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(labels.noteExists),
+            content: Text(existing.path),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, 'open'), child: Text(labels.openExisting)),
+              TextButton(onPressed: () => Navigator.pop(context, 'copy'), child: Text(labels.createCopy)),
+              TextButton(onPressed: () => Navigator.pop(context, 'overwrite'), child: Text(labels.overwrite)),
+              TextButton(onPressed: () => Navigator.pop(context), child: Text(labels.cancel)),
+            ],
+          ),
+        );
+        if (policy == null || !mounted) return;
+        if (policy == 'open') {
+          await _openNote(existing.path);
+          return;
+        }
+        result = await exporter.write(document,
+          personalNotes: includeNotes,
+          policy: policy == 'copy' ? ExistingNotePolicy.copy : ExistingNotePolicy.overwrite);
+      }
+      await db.recordExport(entry.id, result.relativePath, result.sha256);
+      if (mounted) _message(labels.exportSuccess);
+      if (openAfter) {
+        await _openNote(vault + Platform.pathSeparator + result.relativePath);
+      }
+    } catch (_) {
+      if (mounted) _message(labels.exportFailed);
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _openNote(String path) async {
+    final uri = Uri(scheme: 'obsidian', host: 'open', queryParameters: {'path': path});
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (mounted) _message(AppLocalizations.of(context)!.unavailable);
+    }
   }
 
   Future<void> _write(Future<void> Function() action) async {
@@ -197,7 +458,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         .map((m) => m.itemId)
         .toSet();
     final all = entries.valueOrNull ?? <FeedEntry>[];
+    final search = _query.trim().isEmpty ? null : ref.watch(searchProvider(_query));
     final filtered = all.where((entry) {
+      if (search != null && !(search.valueOrNull ?? <String>{}).contains(entry.id)) return false;
       if (_sourceId != null && !sourceEntries.contains(entry.id)) return false;
       final state = byId[entry.id];
       return switch (_filter) {
@@ -251,6 +514,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       if (entries.hasError) {
         return Center(child: Text(labels.refreshFailed));
       }
+      if (search?.isLoading == true) return const Center(child: CircularProgressIndicator());
+      if (search?.hasError == true) return Center(child: Text(labels.refreshFailed));
       if (filtered.isEmpty) return Center(child: Text(labels.empty));
       return ListView.builder(
         itemCount: filtered.length,
@@ -281,6 +546,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         return Center(child: Text(labels.selectItem));
       }
       final state = byId[selectedEntry.id];
+      final article = ref.watch(articleProvider(selectedEntry.id)).valueOrNull;
+      final itemSources = memberships.where((m) => m.itemId == selectedEntry.id).map((m) => m.subscriptionId).toSet();
+      final sourceNames = subscriptions.where((s) => itemSources.contains(s.id)).map((s) => s.name).toList()..sort();
+      final sourceName = sourceNames.isEmpty ? 'Shard' : sourceNames.first;
+      final url = webUri(selectedEntry.url);
+      final formatted = formatFeedContent(selectedEntry.feedContent,
+        url ?? Uri.parse('https://invalid.invalid/'));
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -302,9 +574,35 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               ),
             ],
           ),
-          Text(labels.partial, style: Theme.of(context).textTheme.labelMedium),
+          Wrap(children: [
+            TextButton(
+              onPressed: () => setState(() => _showFeed = false),
+              child: Text(labels.reader),
+            ),
+            TextButton(
+              onPressed: () => setState(() => _showFeed = true),
+              child: Text(labels.feedContent),
+            ),
+            if (url != null)
+              TextButton(onPressed: () => _openExternal(url.toString()), child: Text(labels.original)),
+            TextButton(
+              onPressed: _exporting ? null : () => _export(selectedEntry, sourceName),
+              child: Text(labels.export),
+            ),
+            if (state?.exported == true) const Icon(Icons.file_present),
+          ]),
+          if (_articleLoading) const LinearProgressIndicator(),
+          Text(article == null || _showFeed ? labels.partial : labels.extracted,
+            style: Theme.of(context).textTheme.labelMedium),
           const SizedBox(height: 12),
-          SelectableText(plainFeedText(selectedEntry.feedContent)),
+          MarkdownBody(
+            data: _showFeed ? formatted.markdown : article?.markdown ?? formatted.markdown,
+            selectable: true,
+            onTapLink: (_, href, _) => unawaited(_openExternal(href)),
+            imageBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+          if (selectedEntry.kind == 'video')
+            TextButton(onPressed: () => _message(labels.transcriptUnavailable), child: Text(labels.transcript)),
           if (selectedEntry.url != null) SelectableText(selectedEntry.url!),
         ],
       );
@@ -314,6 +612,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       appBar: AppBar(
         title: Text(labels.appTitle),
         actions: [
+          SizedBox(width: 180, child: TextField(
+            decoration: InputDecoration(hintText: labels.search, prefixIcon: const Icon(Icons.search)),
+            onChanged: (value) => setState(() => _query = value),
+          )),
+          IconButton(tooltip: labels.settings, onPressed: _settings, icon: const Icon(Icons.settings)),
           if (_refreshing)
             IconButton(
               tooltip: labels.cancel,
