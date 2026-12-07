@@ -23,6 +23,8 @@ if [[ ! -f apps/reader/linux/CMakeLists.txt ]]; then
   fi
   cp -a "$temp/reader/linux" apps/reader/
 fi
+# Keep the desktop app identifier stable for the official YouTube player.
+sed -i -E 's/^set\(APPLICATION_ID "[^"]+"\)/set(APPLICATION_ID "org.shard.reader")/' apps/reader/linux/CMakeLists.txt
 (cd apps/reader && flutter pub get)
 (cd packages/persistence && dart run build_runner build --delete-conflicting-outputs)
 (cd apps/reader && flutter gen-l10n)

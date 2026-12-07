@@ -17,3 +17,7 @@ The HTTP adapter now supports bounded redirects, initial HTML feed discovery, co
 ## Synchronization spike
 
 Added the v1 canonical JSON/GZIP batch codec, strict writer/range checks, in-memory deterministic field merge reference, and HTTPS WebDAV transport with conditional immutable creation. Tests cover replay/reordering, collisions and path confinement. This is not yet a durable sync engine: transactional outbox, checkpoints, secure credential UI, privacy authorization, blobs, alias/membership/delete materialization and real WebDAV compatibility remain gates. Sync is not enabled for real data by the Flutter app.
+
+## Native WebView candidate
+
+The Flutter app now offers a WebKitGTK-backed browser and official YouTube IFrame Player API on explicit action, with external fallback and local playback position. The desktop app identifier is org.shard.reader. No raw media extraction, hidden provider controls, autoplay or transcript scraping. webview_all 1.5.5 is a candidate, not validated; runtime WebKit behavior, referrer propagation/error 153, fullscreen and disposal on minimize require a real graphical Fedora test. Provider documentation: https://developers.google.com/youtube/terms/required-minimum-functionality and https://pub.dev/packages/webview_all.

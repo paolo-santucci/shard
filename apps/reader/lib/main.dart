@@ -15,6 +15,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:shard_source_rss/shard_source_rss.dart';
 
 import 'l10n/generated/app_localizations.dart';
+import 'embedded_browser.dart';
 
 final databaseProvider = Provider<ReaderDatabase>((ref) {
   throw StateError('Database must be provided at the composition root.');
@@ -275,6 +276,28 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (url == null || !await launchUrl(url, mode: LaunchMode.externalApplication)) {
       if (mounted) _message(AppLocalizations.of(context)!.unavailable);
     }
+  }
+
+  Future<void> _embedded(FeedEntry entry) async {
+    final url = webUri(entry.url);
+    if (url == null || !mounted || !_active) return;
+    final db = ref.read(databaseProvider);
+    final isVideo = entry.kind == 'video' && entry.id.startsWith('youtube:');
+    final videoId = isVideo ? entry.id.substring('youtube:'.length) : null;
+    final position = isVideo
+        ? int.tryParse(await db.getSetting('playback:' + entry.id) ?? '') ?? 0
+        : 0;
+    if (!mounted || !_active) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => EmbeddedBrowser(
+        url: url,
+        videoId: videoId,
+        startSeconds: position,
+        onPosition: isVideo
+            ? (seconds) => db.setSetting('playback:' + entry.id, seconds.toString())
+            : null,
+      ),
+    ));
   }
 
   Future<void> _settings() async {
@@ -584,7 +607,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               child: Text(labels.feedContent),
             ),
             if (url != null)
-              TextButton(onPressed: () => _openExternal(url.toString()), child: Text(labels.original)),
+              TextButton(onPressed: () => _embedded(selectedEntry), child: Text(selectedEntry.kind == 'video' ? labels.playVideo : labels.original)),
+            if (url != null)
+              TextButton(onPressed: () => _openExternal(url.toString()), child: Text(labels.externalBrowser)),
             TextButton(
               onPressed: _exporting ? null : () => _export(selectedEntry, sourceName),
               child: Text(labels.export),

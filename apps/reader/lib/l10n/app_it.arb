@@ -45,5 +45,8 @@
   "extracted": "Articolo estratto (completezza non verificata)",
   "search": "Cerca",
   "transcript": "Trascrizione",
-  "transcriptUnavailable": "Nessun provider autorizzato di trascrizioni in lingua originale disponibile."
+  "transcriptUnavailable": "Nessun provider autorizzato di trascrizioni in lingua originale disponibile.",
+  "playVideo": "Riproduci video",
+  "externalBrowser": "Apri browser esterno",
+  "mediaUnavailable": "Browser o player integrato non disponibile. Apri all'esterno."
 }

@@ -45,5 +45,8 @@
   "extracted": "Extracted article (completeness not verified)",
   "search": "Search",
   "transcript": "Transcript",
-  "transcriptUnavailable": "No authorized original-language transcript provider is available."
+  "transcriptUnavailable": "No authorized original-language transcript provider is available.",
+  "playVideo": "Play video",
+  "externalBrowser": "Open external browser",
+  "mediaUnavailable": "Embedded browser or player unavailable. Open externally."
 }
