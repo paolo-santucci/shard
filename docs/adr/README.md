@@ -1,0 +1,25 @@
+# Architecture decision records
+
+Version 1.0.0 · 2026-12-03
+
+Accepted denotes confirmed choices; proposed implementation details are not measured or separately approved.
+
+- [ADR-001: Client-only and local-first](ADR-001.md) — Accepted
+- [ADR-002: Flutter and Dart](ADR-002.md) — Accepted
+- [ADR-003: Hexagonal modular monolith](ADR-003.md) — Baseline design
+- [ADR-004: Pub workspace monorepo](ADR-004.md) — Baseline design
+- [ADR-005: SQLite and Drift](ADR-005.md) — Accepted
+- [ADR-006: Unified content model](ADR-006.md) — Baseline design
+- [ADR-007: Source adapters](ADR-007.md) — Baseline design
+- [ADR-008: Adaptive navigation](ADR-008.md) — Accepted behavior / proposed details
+- [ADR-009: On-demand acquisition](ADR-009.md) — Accepted
+- [ADR-010: Official YouTube player](ADR-010.md) — Accepted
+- [ADR-011: Isolate Instagram integration](ADR-011.md) — Accepted conditional
+- [ADR-012: Direct Obsidian vault export](ADR-012.md) — Accepted
+- [ADR-013: Immutable event-log synchronization](ADR-013.md) — Accepted
+- [ADR-014: Deterministic field merge](ADR-014.md) — Accepted design / rules proposed
+- [ADR-015: Separate persistence and cache](ADR-015.md) — Accepted
+- [ADR-016: Foreground-only refresh](ADR-016.md) — Accepted
+- [ADR-017: Privacy and secrets](ADR-017.md) — Accepted
+- [ADR-018: Deferred encryption](ADR-018.md) — Accepted
+- [ADR-019: Testing and CI](ADR-019.md) — Accepted
