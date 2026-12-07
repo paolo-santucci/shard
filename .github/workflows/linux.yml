@@ -1,0 +1,37 @@
+name: Fedora Linux
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    timeout-minutes: 30
+    steps:
+      - name: Native dependencies
+        run: |
+          dnf -y install git curl ca-certificates unzip xz tar gzip clang cmake ninja-build make gcc-c++ pkgconf-pkg-config gtk3-devel sqlite-devel libstdc++-devel mesa-libGL-devel mesa-libEGL-devel xorg-x11-server-Xvfb xauth python3 which findutils
+      - uses: actions/checkout@v4
+      - name: Install pinned Flutter
+        run: |
+          git clone --depth 1 --branch "$(cat .flutter-version)" https://github.com/flutter/flutter.git /opt/flutter
+          test "$(git -C /opt/flutter rev-parse HEAD)" = f6ff1529fd6d8af5f706051d9251ac9231c83407
+          echo /opt/flutter/bin >> "$GITHUB_PATH"
+      - name: Bootstrap
+        run: bash scripts/bootstrap.sh
+      - name: Format diagnostics
+        run: |
+          find packages apps/reader/lib apps/reader/test -name '*.dart' ! -name '*.g.dart' ! -path '*/l10n/generated/*' -print0 | xargs -0 dart format --output=none
+      - name: Analyze, test and build
+        run: bash scripts/check.sh
+      - name: Save build and resolved dependency graph
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-fedora-bootstrap
+          path: |
+            apps/reader/build/linux/x64/release/bundle/
+            pubspec.lock

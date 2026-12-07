@@ -1,0 +1,26 @@
+name: shard_reader
+description: Shard exploratory Linux reader.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  flutter_riverpod: 2.6.1
+  path_provider: 2.1.5
+  dio: 5.9.0
+  shard_core: any
+  shard_source_rss: any
+  shard_persistence: any
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  drift: 2.28.1
+flutter:
+  uses-material-design: true
+  generate: true

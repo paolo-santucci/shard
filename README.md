@@ -1,24 +1,33 @@
 # Shard
 
-Version 1.0.0 · 2026-12-03 · Project name TBD
+Local-first, read-only multimedia feed reader. Fedora Linux exploratory prototype; EN/IT interface. Android and iOS are deferred until the Linux prototype is validated.
 
-This is the approved requirements baseline for an exploratory Fedora Linux prototype of a local-first, read-only multimedia feed reader. It is not an implemented application or a claim that Instagram access or YouTube transcripts are available. English is the language of code and technical documentation; the UI is localized in English and Italian.
+## Bootstrap
 
-## Start here
+```bash
+bash scripts/setup-fedora-dev.sh --flutter-version "$(cat .flutter-version)"
+# Open a new shell or source the environment printed by setup.
+bash scripts/bootstrap.sh
+bash scripts/check.sh
+cd apps/reader
+flutter run -d linux
+```
 
-- [Specification](docs/SPECIFICATION.md): normative scope, requirements, exclusions and acceptance.
-- [Architecture](docs/ARCHITECTURE.md): shared Dart core, adapters and dependency boundaries.
-- [Sync protocol](docs/SYNC_PROTOCOL.md): proposed version 1 wire protocol, invariants and test cases.
-- [Database](docs/DATABASE.md): logical schema and retention.
-- [Spike plan](docs/SPIKES.md): experimental gates and evidence to collect.
-- [Backlog](docs/BACKLOG.md): ordered implementation tasks, acceptance and dependencies.
-- [Decision log](docs/adr/README.md): 19 ADRs, including status and consequences.
-- [Open issues](docs/OPEN_ISSUES.md): design defaults, unresolved risks and future work.
-- [Agent instructions](AGENTS.md): implementation guardrails.
-- [References](docs/REFERENCES.md): documentation entry points for verification.
+The current build is an initial vertical slice, not the complete prototype. It supports manually fetching public RSS/Atom and YouTube channel-ID feeds, local SQLite entries and read/saved state. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for missing features and validation limits. No backend, background service or telemetry.
 
-## Status and precedence
+## Documentation
 
-User-approved requirements are normative. Technical details not explicitly approved are proposed implementation defaults, to be validated through ADRs/spikes. SPECIFICATION governs product behavior; SYNC_PROTOCOL and DATABASE refine it. Where a conflict is detected, stop and record it rather than silently changing a requirement. All performance numbers are targets, not measurements. No runtime code, actual repository or CI workflow has been created by this documentation delivery.
+- [Specification](docs/SPECIFICATION.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Sync protocol](docs/SYNC_PROTOCOL.md)
+- [Database](docs/DATABASE.md)
+- [Spike plan](docs/SPIKES.md)
+- [Backlog](docs/BACKLOG.md)
+- [Decision log](docs/adr/README.md)
+- [Open issues](docs/OPEN_ISSUES.md)
+- [Agent instructions](AGENTS.md)
+- [References](docs/REFERENCES.md)
 
-Project license selection: GNU Affero General Public License v3.0 (AGPL-3.0). Before the first code commit, add the official license text, copyright notice, and dependency license inventory. Whether to use `AGPL-3.0-only` or `AGPL-3.0-or-later` is not explicitly decided; the proposed conservative default is `AGPL-3.0-only`. Keep the initial repository private.
+User-approved requirements are normative. Experimental integration is gated by authorization and evidence. Performance numbers are targets until measured.
+
+License: GNU Affero General Public License v3.0 only. Copyright (c) 2026 Shard contributors.
