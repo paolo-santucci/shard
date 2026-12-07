@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import 'dart:io';
+import 'dart:math';
 import 'package:shard_content_processing/shard_content_processing.dart' show formatFeedContent;
 
 import 'package:drift/drift.dart';
@@ -18,6 +19,7 @@ class Subscriptions extends Table {
   TextColumn get lastModified => text().nullable()();
   DateTimeColumn get lastRefresh => dateTime().nullable()();
   DateTimeColumn get blockedUntil => dateTime().nullable()();
+  IntColumn get retentionDays => integer().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -89,6 +91,20 @@ class EvictedEntries extends Table {
   Set<Column> get primaryKey => {itemId};
 }
 
+class Folders extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+class FolderSubscriptions extends Table {
+  TextColumn get folderId => text().references(Folders, #id)();
+  TextColumn get subscriptionId => text().references(Subscriptions, #id)();
+  @override
+  Set<Column> get primaryKey => {folderId, subscriptionId};
+}
+
 @DriftDatabase(tables: [
   Subscriptions,
   FeedEntries,
@@ -98,6 +114,8 @@ class EvictedEntries extends Table {
   LocalSettings,
   ExportRecords,
   EvictedEntries,
+  Folders,
+  FolderSubscriptions,
 ])
 class ReaderDatabase extends _$ReaderDatabase {
   ReaderDatabase(super.executor);
@@ -106,7 +124,7 @@ class ReaderDatabase extends _$ReaderDatabase {
       ReaderDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -130,6 +148,11 @@ class ReaderDatabase extends _$ReaderDatabase {
         for (final entry in await select(feedEntries).get()) {
           await _indexEntry(entry.id);
         }
+      }
+      if (from < 3) {
+        await m.addColumn(subscriptions, subscriptions.retentionDays);
+        await m.createTable(folders);
+        await m.createTable(folderSubscriptions);
       }
     },
     beforeOpen: (_) async {
@@ -170,6 +193,7 @@ class ReaderDatabase extends _$ReaderDatabase {
         lastModified: Value(lastModified),
         lastRefresh: Value(DateTime.now().toUtc()),
         blockedUntil: const Value(null),
+        retentionDays: Value(previous?.retentionDays),
       ),
     );
     for (final item in page.items) {
@@ -247,12 +271,17 @@ class ReaderDatabase extends _$ReaderDatabase {
     );
   }
 
-  Future<void> renameSubscription(String id, String name) async {
+  Future<void> renameSubscription(String id, String name) => transaction(() async {
     if (name.trim().isEmpty) throw const FormatException('Empty name');
     await (update(subscriptions)..where((t) => t.id.equals(id))).write(
       SubscriptionsCompanion(name: Value(name.trim())),
     );
-  }
+    final items = await (select(feedEntrySources)
+      ..where((t) => t.subscriptionId.equals(id))).get();
+    for (final item in items) {
+      await _indexEntry(item.itemId);
+    }
+  });
 
   Future<void> markSubscriptionRead(String id) async {
     await customUpdate(
@@ -362,4 +391,115 @@ class ReaderDatabase extends _$ReaderDatabase {
     }
     return rows.length;
   });
+
+  Stream<List<Folder>> watchFolders() => select(folders).watch();
+  Stream<List<FolderSubscription>> watchFolderMemberships() =>
+      select(folderSubscriptions).watch();
+
+  Future<String> createFolder(String name) async {
+    if (name.trim().isEmpty) throw const FormatException('Empty folder name');
+    final random = Random.secure();
+    final id = List.generate(16, (_) => random.nextInt(256)
+      .toRadixString(16).padLeft(2, '0')).join();
+    await into(folders).insert(FoldersCompanion.insert(id: id, name: name.trim()));
+    return id;
+  }
+
+  Future<void> renameFolder(String id, String name) async {
+    if (name.trim().isEmpty) throw const FormatException('Empty folder name');
+    await (update(folders)..where((t) => t.id.equals(id))).write(
+      FoldersCompanion(name: Value(name.trim())),
+    );
+  }
+
+  Future<void> removeFolder(String id) => transaction(() async {
+    await (delete(folderSubscriptions)..where((t) => t.folderId.equals(id))).go();
+    await (delete(folders)..where((t) => t.id.equals(id))).go();
+  });
+
+  Future<void> setFolders(String subscriptionId, Set<String> ids) =>
+      transaction(() async {
+        await (delete(folderSubscriptions)
+          ..where((t) => t.subscriptionId.equals(subscriptionId))).go();
+        for (final id in ids) {
+          await into(folderSubscriptions).insert(
+            FolderSubscriptionsCompanion.insert(folderId: id, subscriptionId: subscriptionId));
+        }
+      });
+
+  Future<void> setRetentionOverride(String id, int? days) async {
+    if (days != null && (days < 0 || days > 36500)) {
+      throw const FormatException('Invalid retention');
+    }
+    await (update(subscriptions)..where((t) => t.id.equals(id))).write(
+      SubscriptionsCompanion(retentionDays: Value(days)),
+    );
+  }
+
+  /// Removing a subscription must not remove shared or saved content.
+  /// The keep policy leaves orphaned entries visible in the unified feed.
+  Future<void> removeSubscription(String id, {required bool keepItems}) =>
+      transaction(() async {
+        final links = await (select(feedEntrySources)
+          ..where((t) => t.subscriptionId.equals(id))).get();
+        await (delete(folderSubscriptions)
+          ..where((t) => t.subscriptionId.equals(id))).go();
+        await (delete(feedEntrySources)
+          ..where((t) => t.subscriptionId.equals(id))).go();
+        await (delete(subscriptions)..where((t) => t.id.equals(id))).go();
+        for (final link in links) {
+          final remaining = await (select(feedEntrySources)
+            ..where((t) => t.itemId.equals(link.itemId))).get();
+          final state = await (select(itemStates)
+            ..where((t) => t.itemId.equals(link.itemId))).getSingleOrNull();
+          if (!keepItems && remaining.isEmpty && state?.saved != true) {
+            await _removeLocalItem(link.itemId);
+          } else {
+            await _indexEntry(link.itemId);
+          }
+        }
+      });
+
+  Future<void> _removeLocalItem(String id) async {
+    await (delete(articleContents)..where((t) => t.itemId.equals(id))).go();
+    await (delete(feedEntrySources)..where((t) => t.itemId.equals(id))).go();
+    await (delete(itemStates)..where((t) => t.itemId.equals(id))).go();
+    await customStatement('DELETE FROM item_search WHERE item_id = ?', [id]);
+    await (delete(feedEntries)..where((t) => t.id.equals(id))).go();
+  }
+
+  /// Longest applicable retention wins across multiple source associations.
+  /// Zero means unlimited. Saved and unread items are never evicted here.
+  Future<int> applyConfiguredRetention(DateTime now, int globalDays) =>
+      transaction(() async {
+        if (globalDays < 0 || globalDays > 36500) {
+          throw const FormatException('Invalid retention');
+        }
+        final rows = await customSelect(
+          'SELECT f.id, COALESCE(f.published_at, f.fetched_at) AS age '
+          'FROM feed_entries f JOIN item_states s ON s.item_id=f.id '
+          'WHERE s.is_read=1 AND s.saved=0',
+        ).get();
+        var count = 0;
+        for (final row in rows) {
+          final id = row.read<String>('id');
+          final policies = await customSelect(
+            'SELECT s.retention_days FROM subscriptions s JOIN feed_entry_sources r '
+            'ON r.subscription_id=s.id WHERE r.item_id=?',
+            variables: [Variable<String>(id)],
+          ).get();
+          final days = policies.isEmpty ? [globalDays] :
+              policies.map((r) => r.readNullable<int>('retention_days') ?? globalDays).toList();
+          if (days.contains(0)) continue;
+          final longest = days.reduce(max);
+          final published = DateTime.fromMillisecondsSinceEpoch(row.read<int>('age') * 1000, isUtc: true);
+          if (!published.isBefore(now.subtract(Duration(days: longest)))) continue;
+          await into(evictedEntries).insertOnConflictUpdate(
+            EvictedEntriesCompanion.insert(itemId: id, evictedAt: now.toUtc()),
+          );
+          await _removeLocalItem(id);
+          count++;
+        }
+        return count;
+      });
 }

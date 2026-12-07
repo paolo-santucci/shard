@@ -33,6 +33,8 @@ final membershipsProvider = StreamProvider((ref) {
   return ref.watch(databaseProvider).watchMemberships();
 });
 
+final foldersProvider = StreamProvider((ref) => ref.watch(databaseProvider).watchFolders());
+final folderMembershipsProvider = StreamProvider((ref) => ref.watch(databaseProvider).watchFolderMemberships());
 final articleProvider = StreamProvider.family((ref, String id) {
   return ref.watch(databaseProvider).watchArticle(id);
 });
@@ -97,6 +99,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   bool _cancelled = false;
   String? _selectedId;
   String? _sourceId;
+  String? _folderId;
+  String? _sourceType;
   FeedFilter _filter = FeedFilter.all;
 
   @override
@@ -187,9 +191,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       await _refresh(due);
       if (mounted && _active) {
         final configured = int.tryParse(await db.getSetting('retention_days') ?? '') ?? 90;
-        if (configured > 0) {
-          await db.applyRetention(now.subtract(Duration(days: configured)));
-        }
+        await db.applyConfiguredRetention(now, configured);
       }
     } catch (_) {
       if (mounted) _message(AppLocalizations.of(context)!.refreshFailed);
@@ -298,6 +300,134 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             : null,
       ),
     ));
+  }
+
+  Future<String?> _askText(String title, String initial) {
+    var value = initial;
+    final labels = AppLocalizations.of(context)!;
+    return showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: TextFormField(initialValue: initial, autofocus: true,
+          onChanged: (v) => value = v, onFieldSubmitted: (v) => Navigator.pop(context, v)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(labels.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, value), child: Text(labels.confirm)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _addFolder() async {
+    final db = ref.read(databaseProvider);
+    final labels = AppLocalizations.of(context)!;
+    final name = await _askText(labels.newFolder, '');
+    if (name != null && name.trim().isNotEmpty && mounted) {
+      await _write(() async { await db.createFolder(name); });
+    }
+  }
+
+  Future<void> _folderAction(Folder folder, String action) async {
+    final db = ref.read(databaseProvider);
+    final labels = AppLocalizations.of(context)!;
+    if (action == 'rename') {
+      final name = await _askText(labels.rename, folder.name);
+      if (name != null && mounted) await _write(() => db.renameFolder(folder.id, name));
+    } else if (action == 'delete') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(labels.removeFolder), content: Text(folder.name),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.remove)),
+          ],
+        ),
+      );
+      if (confirmed == true && mounted) {
+        await _write(() => db.removeFolder(folder.id));
+        if (mounted && _folderId == folder.id) setState(() => _folderId = null);
+      }
+    }
+  }
+
+  Future<void> _sourceAction(Subscription source, String action) async {
+    final db = ref.read(databaseProvider);
+    final labels = AppLocalizations.of(context)!;
+    switch (action) {
+      case 'refresh':
+        await _refresh([Uri.parse(source.url)]);
+      case 'pause':
+        await _write(() => db.setSubscriptionEnabled(source.id, !source.enabled));
+      case 'read':
+        await _write(() => db.markSubscriptionRead(source.id));
+      case 'rename':
+        final name = await _askText(labels.rename, source.name);
+        if (name != null && mounted) await _write(() => db.renameSubscription(source.id, name));
+      case 'retention':
+        final value = await _askText(labels.sourceRetention, source.retentionDays?.toString() ?? '');
+        if (value != null && mounted) {
+          if (value.trim().isEmpty) {
+            await _write(() => db.setRetentionOverride(source.id, null));
+          } else {
+            final days = int.tryParse(value);
+            if (days == null || days < 0 || days > 36500) {
+              _message(labels.settingsInvalid);
+            } else {
+              await _write(() => db.setRetentionOverride(source.id, days));
+            }
+          }
+        }
+      case 'folders':
+        final folders = ref.read(foldersProvider).valueOrNull ?? <Folder>[];
+        final memberships = ref.read(folderMembershipsProvider).valueOrNull ?? <FolderSubscription>[];
+        final selected = memberships.where((m) => m.subscriptionId == source.id)
+            .map((m) => m.folderId).toSet();
+        final accepted = await showDialog<bool>(
+          context: context,
+          builder: (context) => StatefulBuilder(
+            builder: (context, update) => AlertDialog(
+              title: Text(labels.assignFolders),
+              content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final folder in folders)
+                    CheckboxListTile(
+                      value: selected.contains(folder.id), title: Text(folder.name),
+                      onChanged: (checked) => update(() {
+                        if (checked == true) { selected.add(folder.id); }
+                        else { selected.remove(folder.id); }
+                      }),
+                    ),
+                  if (folders.isEmpty) Text(labels.noFolders),
+                ],
+              )),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.cancel)),
+                FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.confirm)),
+              ],
+            ),
+          ),
+        );
+        if (accepted == true && mounted) await _write(() => db.setFolders(source.id, selected));
+      case 'delete':
+        final policy = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(labels.removeSubscription),
+            content: Text(labels.protectedItems),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context), child: Text(labels.cancel)),
+              TextButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.keepItems)),
+              FilledButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.removeItems)),
+            ],
+          ),
+        );
+        if (policy != null && mounted) {
+          await _write(() => db.removeSubscription(source.id, keepItems: policy));
+          if (mounted) setState(() { _sourceId = null; _selectedId = null; });
+        }
+    }
   }
 
   Future<void> _settings() async {
@@ -475,6 +605,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         ref.watch(subscriptionsProvider).valueOrNull ?? <Subscription>[];
     final memberships =
         ref.watch(membershipsProvider).valueOrNull ?? <FeedEntrySource>[];
+    final folders = ref.watch(foldersProvider).valueOrNull ?? <Folder>[];
+    final folderMemberships = ref.watch(folderMembershipsProvider).valueOrNull ?? <FolderSubscription>[];
+    final folderSources = folderMemberships.where((m) => m.folderId == _folderId)
+        .map((m) => m.subscriptionId).toSet();
+    final typeSources = subscriptions.where((s) => s.sourceType == _sourceType ||
+        (_sourceType == 'rss' && s.sourceType == 'atom')).map((s) => s.id).toSet();
+    final visibleSources = _folderId != null ? folderSources : _sourceType != null ? typeSources : null;
+    final visibleItems = visibleSources == null ? null : memberships
+        .where((m) => visibleSources.contains(m.subscriptionId)).map((m) => m.itemId).toSet();
     final byId = {for (final state in states) state.itemId: state};
     final sourceEntries = memberships
         .where((m) => m.subscriptionId == _sourceId)
@@ -484,6 +623,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final search = _query.trim().isEmpty ? null : ref.watch(searchProvider(_query));
     final filtered = all.where((entry) {
       if (search != null && !(search.valueOrNull ?? <String>{}).contains(entry.id)) return false;
+      if (visibleItems != null && !visibleItems.contains(entry.id)) return false;
       if (_sourceId != null && !sourceEntries.contains(entry.id)) return false;
       final state = byId[entry.id];
       return switch (_filter) {
@@ -508,11 +648,42 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               FeedFilter.unread => labels.unread,
               FeedFilter.saved => labels.saved,
             }),
-            selected: _filter == filter && _sourceId == null,
+            selected: _filter == filter && _sourceId == null && _folderId == null && _sourceType == null,
             onTap: () => setState(() {
               _filter = filter;
               _sourceId = null;
+              _folderId = null;
+              _sourceType = null;
               _selectedId = null;
+            }),
+          ),
+        const Divider(),
+        for (final type in ['rss','youtube','instagram'])
+          ListTile(
+            title: Text(type == 'rss' ? 'RSS / Atom' : type == 'youtube' ? 'YouTube' : 'Instagram'),
+            selected: _sourceType == type,
+            onTap: () => setState(() {
+              _sourceType = type; _folderId = null; _sourceId = null;
+              _filter = FeedFilter.all; _selectedId = null;
+            }),
+          ),
+        const Divider(),
+        ListTile(title: Text(labels.folders), trailing: IconButton(
+          tooltip: labels.newFolder, onPressed: _addFolder, icon: const Icon(Icons.create_new_folder_outlined),
+        )),
+        for (final folder in folders)
+          ListTile(
+            title: Text(folder.name), selected: _folderId == folder.id,
+            trailing: PopupMenuButton<String>(
+              onSelected: (action) => unawaited(_folderAction(folder, action)),
+              itemBuilder: (_) => [
+                PopupMenuItem(value:'rename',child:Text(labels.rename)),
+                PopupMenuItem(value:'delete',child:Text(labels.remove)),
+              ],
+            ),
+            onTap: () => setState(() {
+              _folderId = folder.id; _sourceId = null; _sourceType = null;
+              _filter = FeedFilter.all; _selectedId = null;
             }),
           ),
         const Divider(),
@@ -521,8 +692,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             selected: _sourceId == source.id,
             title: Text(source.name),
             subtitle: Text(source.sourceType),
+            trailing: PopupMenuButton<String>(
+              onSelected: (action) => unawaited(_sourceAction(source, action)),
+              itemBuilder: (_) => [
+                PopupMenuItem(value:'refresh',child:Text(labels.refresh)),
+                PopupMenuItem(value:'pause',child:Text(source.enabled ? labels.pause : labels.resume)),
+                PopupMenuItem(value:'rename',child:Text(labels.rename)),
+                PopupMenuItem(value:'read',child:Text(labels.markAllRead)),
+                PopupMenuItem(value:'folders',child:Text(labels.assignFolders)),
+                PopupMenuItem(value:'retention',child:Text(labels.sourceRetention)),
+                PopupMenuItem(value:'delete',child:Text(labels.remove)),
+              ],
+            ),
             onTap: () => setState(() {
               _sourceId = source.id;
+              _folderId = null;
+              _sourceType = null;
               _filter = FeedFilter.all;
               _selectedId = null;
             }),

@@ -48,5 +48,20 @@
   "transcriptUnavailable": "Nessun provider autorizzato di trascrizioni in lingua originale disponibile.",
   "playVideo": "Riproduci video",
   "externalBrowser": "Apri browser esterno",
-  "mediaUnavailable": "Browser o player integrato non disponibile. Apri all'esterno."
+  "mediaUnavailable": "Browser o player integrato non disponibile. Apri all'esterno.",
+  "newFolder": "Nuova cartella",
+  "folders": "Cartelle",
+  "removeFolder": "Rimuovi cartella",
+  "remove": "Rimuovi",
+  "rename": "Rinomina",
+  "pause": "Sospendi",
+  "resume": "Riprendi",
+  "markAllRead": "Segna tutti come letti",
+  "sourceRetention": "Conservazione (vuoto = globale, 0 = illimitata)",
+  "assignFolders": "Assegna cartelle",
+  "noFolders": "Crea prima una cartella.",
+  "removeSubscription": "Rimuovi sottoscrizione",
+  "protectedItems": "I preferiti e i contenuti condivisi con altre sottoscrizioni sono protetti.",
+  "keepItems": "Conserva contenuti",
+  "removeItems": "Rimuovi contenuti non protetti"
 }

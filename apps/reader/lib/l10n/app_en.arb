@@ -48,5 +48,20 @@
   "transcriptUnavailable": "No authorized original-language transcript provider is available.",
   "playVideo": "Play video",
   "externalBrowser": "Open external browser",
-  "mediaUnavailable": "Embedded browser or player unavailable. Open externally."
+  "mediaUnavailable": "Embedded browser or player unavailable. Open externally.",
+  "newFolder": "New folder",
+  "folders": "Folders",
+  "removeFolder": "Remove folder",
+  "remove": "Remove",
+  "rename": "Rename",
+  "pause": "Pause",
+  "resume": "Resume",
+  "markAllRead": "Mark all read",
+  "sourceRetention": "Retention override (empty = global, 0 = unlimited)",
+  "assignFolders": "Assign folders",
+  "noFolders": "Create a folder first.",
+  "removeSubscription": "Remove subscription",
+  "protectedItems": "Saved items and items shared with other subscriptions are protected.",
+  "keepItems": "Keep items",
+  "removeItems": "Remove unprotected items"
 }

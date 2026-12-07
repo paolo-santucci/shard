@@ -59,4 +59,24 @@ void main() {
     expect((await db.watchEntries().first).map((e) => e.id).toSet(),
       {'saved', 'unread'});
   });
+
+  test('folder assignment and subscription deletion preserve shared and saved items', () async {
+    final db=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final date=DateTime.utc(2026,1,1);
+    FeedPage page(List<String> ids) => FeedPage(title:'Blog',sourceType:SourceType.rss,
+      items:[for(final id in ids) FeedItem(id:id,externalId:id,title:id,
+        kind:ContentKind.article,fetchedAt:date,publishedAt:date)]);
+    final a=Uri.parse('https://example.org/a');
+    final b=Uri.parse('https://example.org/b');
+    await db.storePage(a,page(['shared','saved','unprotected']));
+    await db.storePage(b,page(['shared']));
+    await db.setSaved('saved',true);
+    final folder=await db.createFolder('Science');
+    await db.setFolders(a.toString(),{folder});
+    expect(await db.watchFolderMemberships().first,hasLength(1));
+    await db.removeSubscription(a.toString(),keepItems:false);
+    expect((await db.watchEntries().first).map((e)=>e.id).toSet(),{'shared','saved'});
+    expect(await db.watchFolderMemberships().first,isEmpty);
+  });
 }

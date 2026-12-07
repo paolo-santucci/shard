@@ -25,3 +25,7 @@ The Flutter app now offers a WebKitGTK-backed browser and official YouTube IFram
 ## Durable synchronization journal
 
 A Drift-backed sync journal now provides atomic event/field-version writes, Lamport/sequence identity, tombstones, transactional materialization callbacks, replay verification, per-writer checkpoints and immutable staged bytes. Added rollback/retry tests. The generic journal is deliberately not yet wired to actual user mutations or WebDAV configuration: domain-specific alias/membership/blob/privacy materialization and real server verification are still required before safely enabling user-data sync.
+
+## Subscription and folder management
+
+Schema v3 and UI add one-level thematic folders, many-to-many assignment, source-type navigation, pause/resume, rename, individual refresh, mark-all-read and deletion with saved/shared-content protection. Retention overrides use the longest applicable period across memberships. Source instance UUIDs, reorder/preview, configurable default home and JSON backup remain follow-up tasks. New tests are committed; execution is not yet verified.
