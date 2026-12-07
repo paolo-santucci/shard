@@ -1,0 +1,60 @@
+import 'package:shard_core/shard_core.dart';
+import 'package:shard_source_rss/shard_source_rss.dart';
+import 'package:test/test.dart';
+
+void main() {
+  final now = DateTime.utc(2026, 12, 3);
+  final url = Uri.parse('https://example.org/rss');
+
+  test('RSS imports ordinary response, deduplicates, resolves relative URLs', () {
+    final page = parseFeed('''
+<rss version="2.0"><channel><title>Example</title>
+<item><guid>1</guid><title>First</title><link>/a</link></item>
+<item><guid>2</guid><title>Updated</title><link>/a</link></item>
+<item><guid>3</guid><title>Second</title></item>
+</channel></rss>''', url, now);
+    expect(page.sourceType, SourceType.rss);
+    expect(page.items.length, 2);
+    expect(page.items.first.title, 'Updated');
+    expect(page.items.first.url.toString(), 'https://example.org/a');
+    expect(plainFeedText('<p>Text</p><script>hidden</script>'), 'Text');
+  });
+
+  test('RSS date offset is preserved as UTC', () {
+    final page = parseFeed('''
+<rss><channel><title>Example</title><item><guid>1</guid>
+<pubDate>Thu, 03 Dec 2026 12:00:00 +0100</pubDate>
+</item></channel></rss>''', url, now);
+    expect(page.items.single.publishedAt, DateTime.utc(2026, 12, 3, 11));
+  });
+
+  test('Atom retains stable video identity from YouTube feed', () {
+    final page = parseFeed('''
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+<title>Example Channel</title><entry><id>yt:video:abcdefghijk</id>
+<yt:videoId>abcdefghijk</yt:videoId><title>Video</title>
+<published>2026-12-03T10:00:00Z</published></entry></feed>''',
+      Uri.parse('https://www.youtube.com/xml/feeds/videos.xml?channel_id=UC1234567890123456789012'),
+      now,
+    );
+    expect(page.sourceType, SourceType.youtube);
+    expect(page.items.single.id, 'youtube:abcdefghijk');
+    expect(page.items.single.kind, ContentKind.video);
+  });
+
+  test('rejects DTD and unsupported root', () {
+    expect(
+      () => parseFeed('<!DOCTYPE rss><rss/>', url, now),
+      throwsA(isA<SourceFailure>()),
+    );
+    expect(() => parseFeed('<html/>', url, now), throwsA(isA<SourceFailure>()));
+  });
+
+  test('channel resolver supports IDs but does not guess handles', () {
+    const id = 'UC1234567890123456789012';
+    expect(youtubeChannelFeed(id)?.queryParameters['channel_id'], id);
+    expect(youtubeChannelFeed('https://www.youtube.com/channel/$id'),
+        youtubeChannelFeed(id));
+    expect(youtubeChannelFeed('@example'), isNull);
+  });
+}
