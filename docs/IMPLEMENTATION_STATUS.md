@@ -21,3 +21,7 @@ Added the v1 canonical JSON/GZIP batch codec, strict writer/range checks, in-mem
 ## Native WebView candidate
 
 The Flutter app now offers a WebKitGTK-backed browser and official YouTube IFrame Player API on explicit action, with external fallback and local playback position. The desktop app identifier is org.shard.reader. No raw media extraction, hidden provider controls, autoplay or transcript scraping. webview_all 1.5.5 is a candidate, not validated; runtime WebKit behavior, referrer propagation/error 153, fullscreen and disposal on minimize require a real graphical Fedora test. Provider documentation: https://developers.google.com/youtube/terms/required-minimum-functionality and https://pub.dev/packages/webview_all.
+
+## Durable synchronization journal
+
+A Drift-backed sync journal now provides atomic event/field-version writes, Lamport/sequence identity, tombstones, transactional materialization callbacks, replay verification, per-writer checkpoints and immutable staged bytes. Added rollback/retry tests. The generic journal is deliberately not yet wired to actual user mutations or WebDAV configuration: domain-specific alias/membership/blob/privacy materialization and real server verification are still required before safely enabling user-data sync.
