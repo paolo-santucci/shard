@@ -11,3 +11,4 @@ workspace:
   - packages/content_export
   - packages/sync
   - packages/sync_webdav
+  - packages/media

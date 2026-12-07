@@ -16,6 +16,7 @@ import 'package:shard_source_rss/shard_source_rss.dart';
 
 import 'l10n/generated/app_localizations.dart';
 import 'embedded_browser.dart';
+import 'cached_article_image.dart';
 
 final databaseProvider = Provider<ReaderDatabase>((ref) {
   throw StateError('Database must be provided at the composition root.');
@@ -532,7 +533,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         title: title.trim(),
         sourceName: sourceName,
         source: source,
-        markdown: (article?.markdown ?? fallback) +
+        markdown: (article?.markdown ?? fallback).replaceAllMapped(
+          RegExp(r'!\[((?:\\.|[^\]\\])*)\]\((https?://[^)\s]+)\)'),
+          (match) => '[' + match[1]! + '](' + match[2]! + ')',
+        ) +
             (url == null ? '' : '\n\n' + url.toString()),
         status: article == null ? 'partial' : 'extracted',
         url: url,
@@ -809,7 +813,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             data: _showFeed ? formatted.markdown : article?.markdown ?? formatted.markdown,
             selectable: true,
             onTapLink: (_, href, _) => unawaited(_openExternal(href)),
-            sizedImageBuilder: (_) => const SizedBox.shrink(),
+            sizedImageBuilder: (image) => CachedArticleImage(
+              key: ValueKey(image.uri), uri: image.uri, alt: image.alt ?? '',
+            ),
           ),
           if (selectedEntry.kind == 'video')
             TextButton(onPressed: () => _message(labels.transcriptUnavailable), child: Text(labels.transcript)),

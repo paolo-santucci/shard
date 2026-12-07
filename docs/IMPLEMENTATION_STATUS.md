@@ -33,3 +33,7 @@ Schema v3 and UI add one-level thematic folders, many-to-many assignment, source
 ## CI observations
 
 Run 47920256474 passed bootstrap and the Dart package tests but failed the Flutter widget test because pending Drift stream-disposal timers remained in the fake async zone. Subsequent runs 47921422680, 47921901719 and 47922212538 passed Dart package analysis/tests and failed Flutter analysis on the deprecated Markdown imageBuilder API. Updated to sizedImageBuilder and corrected widget teardown without disabling the checks. Final CI result remains pending.
+
+## Media cache
+
+Added a bounded, raster-only on-demand cache with 500 MB LRU default, foreground cancellation and inline reader images with zoom. The current note export deliberately converts remote images to links; copying explicitly authorized cached images into the vault and exposing cache size/clear settings are still required. Tests are committed; current CI remains pending.

@@ -82,7 +82,7 @@ ArticleContent _render(Element root, Uri base, {Uri? canonicalUrl}) {
       images.add(src);
       // Images are deliberately not hot-linked into the exported document.
       // The authorized attachment adapter can replace this textual marker.
-      return '\n\n[' + escapeMarkdown(node.attributes['alt'] ?? 'Image') +
+      return '\n\n![' + escapeMarkdown(node.attributes['alt'] ?? 'Image') +
           '](' + _url(src) + ')\n\n';
     }
     if (tag == 'pre') {
