@@ -9,3 +9,5 @@ workspace:
   - packages/persistence
   - packages/content_processing
   - packages/content_export
+  - packages/sync
+  - packages/sync_webdav

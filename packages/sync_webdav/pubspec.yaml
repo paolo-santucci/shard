@@ -1,0 +1,12 @@
+name: shard_sync_webdav
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+dependencies:
+  dio: 5.9.0
+  xml: 6.6.1
+  shard_sync: any
+dev_dependencies:
+  test: ^1.25.0

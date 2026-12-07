@@ -13,3 +13,7 @@
 ## Reader adapters, in progress
 
 The HTTP adapter now supports bounded redirects, initial HTML feed discovery, conditional validators and on-demand public HTML retrieval. Content extraction is conservative and does not prove completeness. Schema v2 adds extracted content, local settings, FTS5 search, export records and local eviction markers. The new vault exporter is text-first, with atomic Linux publication; authorized image attachments and UI configuration are not yet wired. CI #1 failed before compiling because the Flutter first-run output was not pure JSON; bootstrap detection was corrected. Subsequent CI is not yet a passing validation.
+
+## Synchronization spike
+
+Added the v1 canonical JSON/GZIP batch codec, strict writer/range checks, in-memory deterministic field merge reference, and HTTPS WebDAV transport with conditional immutable creation. Tests cover replay/reordering, collisions and path confinement. This is not yet a durable sync engine: transactional outbox, checkpoints, secure credential UI, privacy authorization, blobs, alias/membership/delete materialization and real WebDAV compatibility remain gates. Sync is not enabled for real data by the Flutter app.
