@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 expected=$(cat .flutter-version)
-actual=$(flutter --version --machine | python3 -c 'import json,sys; print(json.load(sys.stdin)["frameworkVersion"])')
+flutter --version >/dev/null
+actual=$(flutter --version --machine | python3 -c 'import json,sys; s=sys.stdin.read(); print(json.loads(s[s.index("{"):])["frameworkVersion"])')
 if [[ "$actual" != "$expected" ]]; then
   printf 'Expected Flutter %s, found %s\n' "$expected" "$actual" >&2
   exit 1
