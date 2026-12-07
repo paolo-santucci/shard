@@ -8,14 +8,19 @@ import 'package:shard_reader/main.dart';
 void main() {
   testWidgets('bootstrap shell opens from an empty local database', (tester) async {
     final db = ReaderDatabase(NativeDatabase.memory());
-    addTearDown(db.close);
-    await tester.pumpWidget(ProviderScope(
-      overrides: [databaseProvider.overrideWithValue(db)],
-      child: const ShardApp(),
-    ));
-    await tester.pump();
-    expect(find.text('Shard'), findsOneWidget);
-    expect(find.byIcon(Icons.add), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
+    try {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [databaseProvider.overrideWithValue(db)],
+        child: const ShardApp(),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Shard'), findsOneWidget);
+      expect(find.byIcon(Icons.add), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      // Drift debounces cancelled stream disposal using a zero-duration timer.
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(() async { await db.close(); });
+    }
   });
 }

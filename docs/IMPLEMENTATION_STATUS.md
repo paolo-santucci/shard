@@ -29,3 +29,7 @@ A Drift-backed sync journal now provides atomic event/field-version writes, Lamp
 ## Subscription and folder management
 
 Schema v3 and UI add one-level thematic folders, many-to-many assignment, source-type navigation, pause/resume, rename, individual refresh, mark-all-read and deletion with saved/shared-content protection. Retention overrides use the longest applicable period across memberships. Source instance UUIDs, reorder/preview, configurable default home and JSON backup remain follow-up tasks. New tests are committed; execution is not yet verified.
+
+## CI observations
+
+Run 47920256474 passed bootstrap and the Dart package tests but failed the Flutter widget test because pending Drift stream-disposal timers remained in the fake async zone. Subsequent runs 47921422680, 47921901719 and 47922212538 passed Dart package analysis/tests and failed Flutter analysis on the deprecated Markdown imageBuilder API. Updated to sizedImageBuilder and corrected widget teardown without disabling the checks. Final CI result remains pending.

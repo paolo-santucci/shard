@@ -809,7 +809,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             data: _showFeed ? formatted.markdown : article?.markdown ?? formatted.markdown,
             selectable: true,
             onTapLink: (_, href, _) => unawaited(_openExternal(href)),
-            imageBuilder: (_, _, _) => const SizedBox.shrink(),
+            sizedImageBuilder: (_) => const SizedBox.shrink(),
           ),
           if (selectedEntry.kind == 'video')
             TextButton(onPressed: () => _message(labels.transcriptUnavailable), child: Text(labels.transcript)),

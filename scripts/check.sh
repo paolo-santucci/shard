@@ -5,4 +5,4 @@ cd "$(dirname "$0")/.."
 for package in packages/core packages/source_rss packages/persistence packages/content_processing packages/content_export packages/sync packages/sync_webdav; do
   (cd "$package" && dart analyze && dart test)
 done
-(cd apps/reader && flutter analyze && xvfb-run -a flutter test && flutter build linux --release)
+(cd apps/reader && flutter analyze && xvfb-run -a flutter test --timeout 1m && flutter build linux --release)
