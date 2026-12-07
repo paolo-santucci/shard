@@ -9,3 +9,7 @@
 - SP-01/02/03 and SP-04/05/06/08: pending real Fedora UI validation or documented authorization. SP-07 and SP-11: initial fixture/SQLite probes added, not validated.
 - Validation at authoring: the execution environment had no Flutter/Dart and DNS resolution for the SDK host failed. No Dart compile, test, format, or runtime results are asserted. Inspect GitHub Actions for actual build results. Formatting is diagnostic until the first formatter pass; make it a strict check after committing formatted source.
 - License: AGPL-3.0-only used as the conservative implementation default, pending confirmation. Complete transitive dependency/native license audit before release.
+
+## Reader adapters, in progress
+
+The HTTP adapter now supports bounded redirects, initial HTML feed discovery, conditional validators and on-demand public HTML retrieval. Content extraction is conservative and does not prove completeness. Schema v2 adds extracted content, local settings, FTS5 search, export records and local eviction markers. The new vault exporter is text-first, with atomic Linux publication; authorized image attachments and UI configuration are not yet wired. CI #1 failed before compiling because the Flutter first-run output was not pure JSON; bootstrap detection was corrected. Subsequent CI is not yet a passing validation.

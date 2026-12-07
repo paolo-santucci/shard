@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import 'dart:io';
+import 'package:shard_content_processing/shard_content_processing.dart' show formatFeedContent;
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
@@ -13,6 +14,10 @@ class Subscriptions extends Table {
   TextColumn get name => text()();
   TextColumn get sourceType => text()();
   BoolColumn get enabled => boolean().withDefault(const Constant(true))();
+  TextColumn get etag => text().nullable()();
+  TextColumn get lastModified => text().nullable()();
+  DateTimeColumn get lastRefresh => dateTime().nullable()();
+  DateTimeColumn get blockedUntil => dateTime().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -27,6 +32,7 @@ class FeedEntries extends Table {
   DateTimeColumn get publishedAt => dateTime().nullable()();
   DateTimeColumn get fetchedAt => dateTime()();
   TextColumn get feedContent => text()();
+  TextColumn get author => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -44,7 +50,41 @@ class ItemStates extends Table {
   TextColumn get itemId => text().references(FeedEntries, #id)();
   BoolColumn get isRead => boolean().withDefault(const Constant(false))();
   BoolColumn get saved => boolean().withDefault(const Constant(false))();
+  BoolColumn get exported => boolean().withDefault(const Constant(false))();
 
+  @override
+  Set<Column> get primaryKey => {itemId};
+}
+
+class ArticleContents extends Table {
+  TextColumn get itemId => text().references(FeedEntries, #id)();
+  TextColumn get markdown => text()();
+  TextColumn get plainText => text()();
+  TextColumn get canonicalUrl => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {itemId};
+}
+
+class LocalSettings extends Table {
+  TextColumn get key => text()();
+  TextColumn get value => text()();
+  @override
+  Set<Column> get primaryKey => {key};
+}
+
+class ExportRecords extends Table {
+  TextColumn get itemId => text()();
+  TextColumn get relativePath => text()();
+  TextColumn get contentHash => text()();
+  DateTimeColumn get exportedAt => dateTime()();
+  @override
+  Set<Column> get primaryKey => {itemId, relativePath};
+}
+
+class EvictedEntries extends Table {
+  TextColumn get itemId => text()();
+  DateTimeColumn get evictedAt => dateTime()();
   @override
   Set<Column> get primaryKey => {itemId};
 }
@@ -54,6 +94,10 @@ class ItemStates extends Table {
   FeedEntries,
   FeedEntrySources,
   ItemStates,
+  ArticleContents,
+  LocalSettings,
+  ExportRecords,
+  EvictedEntries,
 ])
 class ReaderDatabase extends _$ReaderDatabase {
   ReaderDatabase(super.executor);
@@ -62,12 +106,31 @@ class ReaderDatabase extends _$ReaderDatabase {
       ReaderDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
+      await _createSearchIndex();
+    },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.addColumn(subscriptions, subscriptions.etag);
+        await m.addColumn(subscriptions, subscriptions.lastModified);
+        await m.addColumn(subscriptions, subscriptions.lastRefresh);
+        await m.addColumn(subscriptions, subscriptions.blockedUntil);
+        await m.addColumn(feedEntries, feedEntries.author);
+        await m.addColumn(itemStates, itemStates.exported);
+        await m.createTable(articleContents);
+        await m.createTable(localSettings);
+        await m.createTable(exportRecords);
+        await m.createTable(evictedEntries);
+        await _createSearchIndex();
+        for (final entry in await select(feedEntries).get()) {
+          await _indexEntry(entry.id);
+        }
+      }
     },
     beforeOpen: (_) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -88,19 +151,29 @@ class ReaderDatabase extends _$ReaderDatabase {
     }
   }
 
-  Future<void> storePage(Uri url, FeedPage page) => transaction(() async {
+  Future<void> storePage(Uri url, FeedPage page, {
+    String? etag,
+    String? lastModified,
+  }) => transaction(() async {
     // Bootstrap identity is exact URL only; instance UUIDs, aliases and
     // transactional outbox must be introduced before enabling synchronization.
     final id = url.removeFragment().toString();
+    final previous = await (select(subscriptions)..where((t) => t.id.equals(id))).getSingleOrNull();
     await into(subscriptions).insertOnConflictUpdate(
       SubscriptionsCompanion.insert(
         id: id,
         url: id,
-        name: page.title,
+        name: previous?.name ?? page.title,
         sourceType: page.sourceType.name,
+        enabled: Value(previous?.enabled ?? true),
+        etag: Value(etag),
+        lastModified: Value(lastModified),
+        lastRefresh: Value(DateTime.now().toUtc()),
+        blockedUntil: const Value(null),
       ),
     );
     for (final item in page.items) {
+      if (await (select(evictedEntries)..where((t) => t.itemId.equals(item.id))).getSingleOrNull() != null) continue;
       await into(feedEntries).insertOnConflictUpdate(
         FeedEntriesCompanion.insert(
           id: item.id,
@@ -111,6 +184,7 @@ class ReaderDatabase extends _$ReaderDatabase {
           publishedAt: Value(item.publishedAt),
           fetchedAt: item.fetchedAt,
           feedContent: item.feedContent,
+          author: Value(item.author),
         ),
       );
       await into(feedEntrySources).insert(
@@ -121,6 +195,7 @@ class ReaderDatabase extends _$ReaderDatabase {
         ItemStatesCompanion.insert(itemId: item.id),
         mode: InsertMode.insertOrIgnore,
       );
+      await _indexEntry(item.id);
     }
   });
 
@@ -151,4 +226,140 @@ class ReaderDatabase extends _$ReaderDatabase {
     await (update(itemStates)..where((t) => t.itemId.equals(id)))
         .write(ItemStatesCompanion(saved: Value(value)));
   }
+
+  Future<void> markRefreshed(String id) async {
+    await (update(subscriptions)..where((t) => t.id.equals(id))).write(
+      SubscriptionsCompanion(lastRefresh: Value(DateTime.now().toUtc())),
+    );
+  }
+
+  Future<void> blockSource(String id, DateTime until) async {
+    await (update(subscriptions)..where((t) => t.id.equals(id))).write(
+      SubscriptionsCompanion(blockedUntil: Value(until.toUtc())),
+    );
+  }
+
+  Future<List<Subscription>> getSubscriptions() => select(subscriptions).get();
+
+  Future<void> setSubscriptionEnabled(String id, bool enabled) async {
+    await (update(subscriptions)..where((t) => t.id.equals(id))).write(
+      SubscriptionsCompanion(enabled: Value(enabled)),
+    );
+  }
+
+  Future<void> renameSubscription(String id, String name) async {
+    if (name.trim().isEmpty) throw const FormatException('Empty name');
+    await (update(subscriptions)..where((t) => t.id.equals(id))).write(
+      SubscriptionsCompanion(name: Value(name.trim())),
+    );
+  }
+
+  Future<void> markSubscriptionRead(String id) async {
+    await customUpdate(
+      'UPDATE item_states SET is_read = 1 WHERE item_id IN '
+      '(SELECT item_id FROM feed_entry_sources WHERE subscription_id = ?)',
+      variables: [Variable<String>(id)],
+      updates: {itemStates},
+    );
+  }
+
+  Stream<ArticleContent?> watchArticle(String id) =>
+      (select(articleContents)..where((t) => t.itemId.equals(id))).watchSingleOrNull();
+
+  Future<ArticleContent?> getArticle(String id) =>
+      (select(articleContents)..where((t) => t.itemId.equals(id))).getSingleOrNull();
+
+  Future<void> storeArticle(String id, String markdown, String plainText, Uri? canonical) =>
+      transaction(() async {
+        await into(articleContents).insertOnConflictUpdate(
+          ArticleContentsCompanion.insert(
+            itemId: id,
+            markdown: markdown,
+            plainText: plainText,
+            canonicalUrl: Value(canonical?.toString()),
+          ),
+        );
+        await _indexEntry(id);
+      });
+
+  Future<void> _createSearchIndex() async {
+    await customStatement(
+      'CREATE VIRTUAL TABLE IF NOT EXISTS item_search USING fts5('
+      'item_id UNINDEXED, title, author, source, body, tokenize="unicode61")',
+    );
+  }
+
+  Future<void> _indexEntry(String id) async {
+    final entry = await (select(feedEntries)..where((t) => t.id.equals(id))).getSingleOrNull();
+    if (entry == null) return;
+    final article = await getArticle(id);
+    final sources = await customSelect(
+      'SELECT s.name FROM subscriptions s JOIN feed_entry_sources r '
+      'ON r.subscription_id = s.id WHERE r.item_id = ?',
+      variables: [Variable<String>(id)],
+    ).get();
+    final preview = formatFeedContent(entry.feedContent,
+      Uri.tryParse(entry.url ?? '') ?? Uri.parse('https://invalid.invalid/')).plainText;
+    await customStatement('DELETE FROM item_search WHERE item_id = ?', [id]);
+    await customStatement(
+      'INSERT INTO item_search(item_id,title,author,source,body) VALUES(?,?,?,?,?)',
+      [id, entry.title, entry.author ?? '', sources.map((r) => r.read<String>('name')).join(' '),
+       preview + ' ' + (article?.plainText ?? '')],
+    );
+  }
+
+  Stream<Set<String>> searchIds(String input) {
+    final terms = input.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).take(16);
+    final expression = terms.map((s) => '"' + s.replaceAll('"', '""') + '"').join(' AND ');
+    if (expression.isEmpty) return Stream.value(<String>{});
+    return customSelect(
+      'SELECT item_id FROM item_search WHERE item_search MATCH ?',
+      variables: [Variable<String>(expression)],
+      readsFrom: {feedEntries, articleContents, subscriptions},
+    ).watch().map((rows) => rows.map((r) => r.read<String>('item_id')).toSet());
+  }
+
+  Future<String?> getSetting(String key) async =>
+      (await (select(localSettings)..where((t) => t.key.equals(key))).getSingleOrNull())?.value;
+
+  Future<void> setSetting(String key, String value) =>
+      into(localSettings).insertOnConflictUpdate(
+        LocalSettingsCompanion.insert(key: key, value: value),
+      ).then((_) {});
+
+  Future<void> recordExport(String id, String relativePath, String hash) =>
+      transaction(() async {
+        await into(exportRecords).insertOnConflictUpdate(
+          ExportRecordsCompanion.insert(
+            itemId: id, relativePath: relativePath, contentHash: hash,
+            exportedAt: DateTime.now().toUtc(),
+          ),
+        );
+        await (update(itemStates)..where((t) => t.itemId.equals(id))).write(
+          const ItemStatesCompanion(exported: Value(true)),
+        );
+      });
+
+  /// Local eviction only. A durable marker prevents ordinary refresh from
+  /// rehydrating evicted items. Never remove saved, unread, or vault files.
+  Future<int> applyRetention(DateTime cutoff) => transaction(() async {
+    final rows = await customSelect(
+      'SELECT f.id FROM feed_entries f JOIN item_states s ON s.item_id = f.id '
+      'WHERE s.is_read = 1 AND s.saved = 0 '
+      'AND COALESCE(f.published_at, f.fetched_at) < ?',
+      variables: [Variable<DateTime>(cutoff)],
+    ).get();
+    for (final row in rows) {
+      final id = row.read<String>('id');
+      await into(evictedEntries).insertOnConflictUpdate(
+        EvictedEntriesCompanion.insert(itemId: id, evictedAt: DateTime.now().toUtc()),
+      );
+      await (delete(articleContents)..where((t) => t.itemId.equals(id))).go();
+      await (delete(feedEntrySources)..where((t) => t.itemId.equals(id))).go();
+      await (delete(itemStates)..where((t) => t.itemId.equals(id))).go();
+      await customStatement('DELETE FROM item_search WHERE item_id = ?', [id]);
+      await (delete(feedEntries)..where((t) => t.id.equals(id))).go();
+    }
+    return rows.length;
+  });
 }

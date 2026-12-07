@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -162,8 +163,31 @@ Uri? youtubeChannelFeed(String input) {
   return Uri.https('www.youtube.com', '/xml/feeds/videos.xml', {'channel_id': id});
 }
 
-/// Explicit foreground spike only. No cookie store, credentials, automatic
-/// redirects, retry, polling or article prefetch.
+final class FeedFetch {
+  const FeedFetch(this.uri, this.page, this.etag, this.lastModified);
+  final Uri uri;
+  final FeedPage? page;
+  final String? etag;
+  final String? lastModified;
+}
+
+final class PublicDocument {
+  const PublicDocument(this.uri, this.markup, this.contentType);
+  final Uri uri;
+  final String markup;
+  final String contentType;
+}
+
+final class _Resource {
+  const _Resource(this.uri, this.status, this.headers, this.text);
+  final Uri uri;
+  final int status;
+  final Headers headers;
+  final String text;
+}
+
+/// Foreground-only public HTTP client. Redirects are bounded and checked;
+/// no cookies, credentials, TLS bypass, or permanent rate-limit retries.
 final class PublicFeedClient {
   PublicFeedClient({Dio? dio})
     : _dio = dio ??
@@ -172,17 +196,71 @@ final class PublicFeedClient {
             receiveTimeout: const Duration(seconds: 15),
             followRedirects: false,
             responseType: ResponseType.stream,
-            validateStatus: (status) => status == 200,
+            validateStatus: (_) => true,
           ));
 
   final Dio _dio;
 
   Future<FeedPage> fetch(Uri uri, CancelToken token) async {
+    final result = await fetchConditional(uri, token);
+    return result.page ?? (throw const SourceFailure(FailureType.malformedResponse));
+  }
+
+  Future<FeedFetch> fetchConditional(Uri uri, CancelToken token, {
+    String? etag,
+    String? lastModified,
+    bool discover = false,
+  }) async {
+    final conditional = <String, String>{
+      if (etag != null) 'If-None-Match': etag,
+      if (lastModified != null) 'If-Modified-Since': lastModified,
+      'Accept': 'application/atom+xml, application/rss+xml, application/xml, text/xml, text/html;q=0.8',
+    };
+    var response = await _bounded(uri, token, conditional);
+    if (response.status == 304) {
+      return FeedFetch(response.uri, null, etag, lastModified);
+    }
+    final contentType = response.headers.value('content-type') ?? '';
+    if (discover && contentType.toLowerCase().contains('text/html')) {
+      final document = html.parse(response.text);
+      Uri? discovered;
+      for (final element in document.querySelectorAll('link[rel=alternate]')) {
+        final type = element.attributes['type'] ?? '';
+        if (!type.contains('rss+xml') && !type.contains('atom+xml')) continue;
+        final candidate = webUri(element.attributes['href'], base: response.uri);
+        if (candidate == null ||
+            (response.uri.scheme == 'https' && candidate.scheme != 'https')) continue;
+        discovered = candidate;
+        break;
+      }
+      if (discovered == null) {
+        throw const SourceFailure(FailureType.unsupportedContent);
+      }
+      response = await _bounded(discovered, token, {'Accept': conditional['Accept']!});
+    }
+    return FeedFetch(
+      response.uri,
+      parseFeed(response.text, response.uri, DateTime.now().toUtc()),
+      response.headers.value('etag'),
+      response.headers.value('last-modified'),
+    );
+  }
+
+  Future<PublicDocument> fetchArticle(Uri uri, CancelToken token) async {
+    final result = await _bounded(uri, token, {'Accept': 'text/html, application/xhtml+xml'});
+    final type = result.headers.value('content-type')?.toLowerCase() ?? '';
+    if (!type.contains('text/html') && !type.contains('application/xhtml+xml')) {
+      throw const SourceFailure(FailureType.unsupportedContent);
+    }
+    return PublicDocument(result.uri, result.text, type);
+  }
+
+  Future<_Resource> _bounded(Uri uri, CancelToken token, Map<String, String> headers) async {
     if (webUri(uri.toString()) == null) {
       throw const SourceFailure(FailureType.unsupportedContent);
     }
     try {
-      return await _fetch(uri, token).timeout(
+      return await _request(uri, token, headers).timeout(
         const Duration(seconds: 30),
         onTimeout: () {
           token.cancel();
@@ -193,39 +271,74 @@ final class PublicFeedClient {
       if (CancelToken.isCancel(error)) {
         throw const SourceFailure(FailureType.cancelled);
       }
-      if (error.response?.statusCode == 429) {
-        throw const SourceFailure(FailureType.rateLimited);
-      }
-      if (error.response?.statusCode == 401 ||
-          error.response?.statusCode == 403) {
-        throw const SourceFailure(FailureType.accessDenied);
+      if (error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.receiveTimeout ||
+          error.type == DioExceptionType.sendTimeout) {
+        throw const SourceFailure(FailureType.timeout);
       }
       throw const SourceFailure(FailureType.networkUnavailable);
+    } on TimeoutException {
+      token.cancel();
+      throw const SourceFailure(FailureType.timeout);
     } on FormatException {
       throw const SourceFailure(FailureType.malformedResponse);
     }
   }
 
-  Future<FeedPage> _fetch(Uri uri, CancelToken token) async {
-    final result = await _dio.getUri<ResponseBody>(
-      uri,
-      cancelToken: token,
-      options: Options(followRedirects: false, responseType: ResponseType.stream),
-    );
-    final body = result.data;
-    if (body == null) throw const SourceFailure(FailureType.malformedResponse);
-    final bytes = <int>[];
-    await for (final chunk in body.stream.timeout(const Duration(seconds: 15))) {
-      if (token.isCancelled) {
-        throw const SourceFailure(FailureType.cancelled);
+  Future<_Resource> _request(Uri uri, CancelToken token, Map<String, String> headers) async {
+    var current = uri;
+    var requestHeaders = Map<String, String>.of(headers);
+    for (var redirects = 0; redirects <= 5; redirects++) {
+      if (token.isCancelled) throw const SourceFailure(FailureType.cancelled);
+      final result = await _dio.getUri<ResponseBody>(
+        current,
+        cancelToken: token,
+        options: Options(
+          headers: requestHeaders,
+          followRedirects: false,
+          responseType: ResponseType.stream,
+          validateStatus: (_) => true,
+        ),
+      );
+      final status = result.statusCode ?? 0;
+      final body = result.data;
+      if ([301, 302, 303, 307, 308].contains(status)) {
+        if (body != null) await body.stream.listen((_) {}).cancel();
+        final next = webUri(result.headers.value('location'), base: current);
+        if (next == null || (current.scheme == 'https' && next.scheme != 'https')) {
+          throw const SourceFailure(FailureType.accessDenied);
+        }
+        // Validators belong to the requested representation.
+        requestHeaders = Map.of(requestHeaders)
+          ..remove('If-None-Match')
+          ..remove('If-Modified-Since');
+        current = next;
+        continue;
       }
-      if (bytes.length + chunk.length > maxFeedBytes) {
-        token.cancel();
-        throw const SourceFailure(FailureType.malformedResponse);
+      if (status == 304) {
+        if (body != null) await body.stream.listen((_) {}).cancel();
+        return _Resource(current, status, result.headers, '');
       }
-      bytes.addAll(chunk);
+      if (status != 200 || body == null) {
+        if (body != null) await body.stream.listen((_) {}).cancel();
+        if (status == 429) throw const SourceFailure(FailureType.rateLimited);
+        if (status == 401 || status == 403) {
+          throw const SourceFailure(FailureType.accessDenied);
+        }
+        throw const SourceFailure(FailureType.networkUnavailable);
+      }
+      final bytes = <int>[];
+      await for (final chunk in body.stream.timeout(const Duration(seconds: 15))) {
+        if (token.isCancelled) throw const SourceFailure(FailureType.cancelled);
+        if (bytes.length + chunk.length > maxFeedBytes) {
+          token.cancel();
+          throw const SourceFailure(FailureType.malformedResponse);
+        }
+        bytes.addAll(chunk);
+      }
+      return _Resource(current, status, result.headers, utf8.decode(bytes));
     }
-    return parseFeed(utf8.decode(bytes), uri, DateTime.now().toUtc());
+    throw const SourceFailure(FailureType.malformedResponse);
   }
 
   void close() => _dio.close(force: true);

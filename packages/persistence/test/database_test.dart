@@ -34,4 +34,29 @@ void main() {
     expect(await db.watchMemberships().first, hasLength(2));
     expect(await db.probeFts5(), isTrue);
   });
+
+  test('search indexes extracts; retention protects saved and unread', () async {
+    final db = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final now = DateTime.utc(2026, 12, 3);
+    final old = DateTime.utc(2026, 1, 1);
+    final page = FeedPage(title: 'Science source', sourceType: SourceType.rss,
+      items: [
+        for (final id in ['read', 'saved', 'unread'])
+          FeedItem(id: id, externalId: id, title: 'Article ' + id,
+            kind: ContentKind.article, fetchedAt: old, publishedAt: old),
+      ]);
+    final url = Uri.parse('https://example.org/rss');
+    await db.storePage(url, page);
+    await db.storeArticle('read', '# Heading', 'quasar astronomy', null);
+    expect(await db.searchIds('quasar').first, {'read'});
+    await db.setRead('read', true);
+    await db.setRead('saved', true);
+    await db.setSaved('saved', true);
+    expect(await db.applyRetention(now.subtract(const Duration(days: 90))), 1);
+    expect(await db.searchIds('quasar').first, isEmpty);
+    await db.storePage(url, page);
+    expect((await db.watchEntries().first).map((e) => e.id).toSet(),
+      {'saved', 'unread'});
+  });
 }
