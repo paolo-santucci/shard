@@ -6,7 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shard_media/shard_media.dart';
 
-Future<MediaCache> articleMediaCache() async {
+Future<MediaCache>? _sharedCache;
+Future<MediaCache> articleMediaCache() => _sharedCache ??= _createCache();
+
+Future<MediaCache> _createCache() async {
   final dir=await getApplicationCacheDirectory();
   return MediaCache(Directory(dir.path+Platform.pathSeparator+'shard-images'));
 }

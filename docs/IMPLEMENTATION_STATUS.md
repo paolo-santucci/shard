@@ -37,3 +37,7 @@ Run 47920256474 passed bootstrap and the Dart package tests but failed the Flutt
 ## Media cache
 
 Added a bounded, raster-only on-demand cache with 500 MB LRU default, foreground cancellation and inline reader images with zoom. The current note export deliberately converts remote images to links; copying explicitly authorized cached images into the vault and exposing cache size/clear settings are still required. Tests are committed; current CI remains pending.
+
+## Vault attachments
+
+The exporter now accepts explicitly authorized cached raster images, publishes content-addressed attachments with atomic exclusive creation, and writes vault-relative wiki links. Missing or unauthorized images remain ordinary links. Attachment directory is configurable; image cache access is serialized through a shared instance. Added a deduplication test; final CI remains pending.

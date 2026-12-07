@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:shard_content_processing/shard_content_processing.dart';
+import 'package:shard_media/shard_media.dart' show CachedImage, rasterExtension, maxImageBytes;
 
 enum ExportSource { rss, youtube, instagram }
 
@@ -70,6 +71,7 @@ String renderNote(ExportDocument doc, {
   String template = defaultTemplate,
   bool personalNotes = false,
   required DateTime exportedAt,
+  String? contentOverride,
 }) {
   final values = <String, Object>{
     'title': doc.title,
@@ -89,7 +91,7 @@ String renderNote(ExportDocument doc, {
   final substitutions = {
     'frontmatter': yaml,
     'title': escapeMarkdown(doc.title),
-    'content': doc.markdown,
+    'content': contentOverride ?? doc.markdown,
     'notes': personalNotes ? '## Personal notes\n' : '',
   };
   // One pass prevents content from being interpreted as template syntax.
@@ -104,6 +106,12 @@ String renderNote(ExportDocument doc, {
 /// symlinked destination components. Existing notes are not overwritten unless
 /// the caller explicitly selects overwrite. No authorization to copy images is
 /// inferred from their public availability.
+final _remoteImage = RegExp(r'!\[((?:\\.|[^\]\\])*)\]\((https?://[^)\s]+)\)');
+
+Set<Uri> exportImageUris(String markdown) =>
+    _remoteImage.allMatches(markdown).map((m) => Uri.tryParse(m[2]!))
+        .whereType<Uri>().toSet();
+
 class VaultExporter {
   VaultExporter(this.vault);
   final Directory vault;
@@ -114,6 +122,8 @@ class VaultExporter {
     String? folder,
     String template = defaultTemplate,
     bool personalNotes = false,
+    String attachmentFolder = 'Attachments',
+    Map<Uri, CachedImage> authorizedImages = const {},
   }) async {
     if (!await vault.exists()) throw FileSystemException('Vault not found');
     final root = await vault.resolveSymbolicLinks();
@@ -122,22 +132,7 @@ class VaultExporter {
       ExportSource.youtube => 'YouTube',
       ExportSource.instagram => 'Instagram',
     };
-    if (dirName.isEmpty || p.isAbsolute(dirName) || dirName.contains('\\')) {
-      throw const FormatException('Invalid vault-relative folder');
-    }
-    var dir = root;
-    for (final segment in dirName.split('/')) {
-      if (segment.isEmpty || segment == '.' || segment == '..') {
-        throw const FormatException('Invalid vault-relative folder');
-      }
-      dir = p.join(dir, segment);
-      final kind = await FileSystemEntity.type(dir, followLinks: false);
-      if (kind == FileSystemEntityType.notFound) await Directory(dir).create();
-      if (await FileSystemEntity.type(dir, followLinks: false) !=
-          FileSystemEntityType.directory) {
-        throw FileSystemException('Destination is not a real directory');
-      }
-    }
+    final dir = await _directory(root, dirName);
     final name = portableName(doc.sourceName + ' - ' + doc.title);
     var target = File(p.join(dir, name + '.md'));
     var suffix = 2;
@@ -152,8 +147,28 @@ class VaultExporter {
       target = File(p.join(dir, name + ' (' + (suffix++).toString() + ').md'));
       if (suffix > 10000) throw FileSystemException('Too many name collisions');
     }
+    final links = <Uri, String>{};
+    for (final uri in exportImageUris(doc.markdown)) {
+      final image = authorizedImages[uri];
+      if (image == null) continue;
+      if (image.bytes.length > maxImageBytes ||
+          rasterExtension(image.bytes) != image.extension) {
+        throw const FormatException('Invalid raster attachment');
+      }
+      final attachmentDir = await _directory(root, attachmentFolder);
+      final name = sha256.convert(image.bytes).toString() + '.' + image.extension;
+      final file = File(p.join(attachmentDir, name));
+      await _publishAttachment(file, image.bytes);
+      links[uri] = p.relative(file.path, from: root).replaceAll(p.separator, '/');
+    }
+    final content = doc.markdown.replaceAllMapped(_remoteImage, (match) {
+      final link = links[Uri.tryParse(match[2]!)];
+      return link == null ? '[' + match[1]! + '](' + match[2]! + ')' :
+          '![[' + link + ']]';
+    });
     final bytes = utf8.encode(renderNote(doc, template: template,
-        personalNotes: personalNotes, exportedAt: DateTime.now()));
+        personalNotes: personalNotes, exportedAt: DateTime.now(),
+        contentOverride: content));
     final staging = await Directory(dir).createTemp('.shard-stage-');
     try {
       final temp = File(p.join(staging.path, 'note.md'));
@@ -163,7 +178,7 @@ class VaultExporter {
       if (policy == ExistingNotePolicy.overwrite) {
         await temp.rename(target.path);
       } else {
-        final result = await Process.run('ln', ['--', temp.path, target.path]);
+        final result = await Process.run('ln', ['-T', '--', temp.path, target.path]);
         if (result.exitCode != 0) {
           if (await FileSystemEntity.type(target.path, followLinks: false) !=
               FileSystemEntityType.notFound) {
@@ -178,4 +193,45 @@ class VaultExporter {
       await staging.delete(recursive: true);
     }
   }
+
+  Future<String> _directory(String root, String folder) async {
+    if (folder.isEmpty || p.isAbsolute(folder) || folder.contains('\\') ||
+        folder.contains('[') || folder.contains(']') || folder.contains('|') ||
+        folder.contains('#') || folder.contains('^')) {
+      throw const FormatException('Invalid vault-relative folder');
+    }
+    var dir = root;
+    for (final segment in folder.split('/')) {
+      if (segment.isEmpty || segment == '.' || segment == '..') {
+        throw const FormatException('Invalid vault-relative folder');
+      }
+      dir = p.join(dir, segment);
+      final kind = await FileSystemEntity.type(dir, followLinks: false);
+      if (kind == FileSystemEntityType.notFound) await Directory(dir).create();
+      if (await FileSystemEntity.type(dir, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        throw FileSystemException('Destination is not a real directory');
+      }
+    }
+    return dir;
+  }
+
+  Future<void> _publishAttachment(File file, List<int> bytes) async {
+    final staging = await file.parent.createTemp('.shard-stage-');
+    try {
+      final temp = File(p.join(staging.path, 'attachment'));
+      await temp.writeAsBytes(bytes, flush: true);
+      final result = await Process.run('ln', ['-T', '--', temp.path, file.path]);
+      if (result.exitCode == 0) return;
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+          FileSystemEntityType.file ||
+          await file.length() != bytes.length ||
+          sha256.convert(await file.readAsBytes()) != sha256.convert(bytes)) {
+        throw FileSystemException('Attachment collision or publication failure');
+      }
+    } finally {
+      await staging.delete(recursive: true);
+    }
+  }
+
 }

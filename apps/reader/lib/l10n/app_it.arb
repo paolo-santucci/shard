@@ -28,7 +28,7 @@
   "settingsInvalid": "Percorso del vault o conservazione non validi.",
   "chooseVault": "Configura il vault Obsidian nelle impostazioni.",
   "export": "Esporta in Obsidian",
-  "partialExport": "Verrà esportato il testo disponibile; le immagini non sono incluse.",
+  "partialExport": "Verranno esportati i contenuti disponibili. Le immagini non copiate restano collegamenti.",
   "noteTitle": "Titolo della nota",
   "tags": "Tag aggiuntivi (separati da virgola)",
   "personalNotes": "Aggiungi sezione note personali",
@@ -63,5 +63,7 @@
   "removeSubscription": "Rimuovi sottoscrizione",
   "protectedItems": "I preferiti e i contenuti condivisi con altre sottoscrizioni sono protetti.",
   "keepItems": "Conserva contenuti",
-  "removeItems": "Rimuovi contenuti non protetti"
+  "removeItems": "Rimuovi contenuti non protetti",
+  "copyAuthorizedImages": "Copia le immagini in cache che sono autorizzato a esportare",
+  "attachmentFolder": "Cartella allegati relativa al vault"
 }

@@ -8,5 +8,6 @@ dependencies:
   crypto: 3.0.6
   path: 1.9.1
   shard_content_processing: any
+  shard_media: any
 dev_dependencies:
   test: ^1.25.0

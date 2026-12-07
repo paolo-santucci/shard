@@ -10,6 +10,7 @@ import 'package:shard_core/shard_core.dart' show webUri;
 import 'package:shard_persistence/shard_persistence.dart';
 import 'package:shard_content_processing/shard_content_processing.dart' show extractArticle, formatFeedContent;
 import 'package:shard_content_export/shard_content_export.dart';
+import 'package:shard_media/shard_media.dart' show CachedImage;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:shard_source_rss/shard_source_rss.dart';
@@ -436,6 +437,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final db = ref.read(databaseProvider);
     var path = await db.getSetting('vault_path') ?? '';
     var retention = await db.getSetting('retention_days') ?? '90';
+    var attachmentFolder = await db.getSetting('attachment_folder') ?? 'Attachments';
     if (!mounted) return;
     final accepted = await showDialog<bool>(
       context: context,
@@ -447,6 +449,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             TextFormField(initialValue: path,
               decoration: InputDecoration(labelText: labels.vaultPath),
               onChanged: (v) => path = v),
+            TextFormField(initialValue: attachmentFolder,
+              decoration: InputDecoration(labelText: labels.attachmentFolder),
+              onChanged: (v) => attachmentFolder = v),
             TextFormField(initialValue: retention,
               keyboardType: TextInputType.number,
               decoration: InputDecoration(labelText: labels.retention),
@@ -469,6 +474,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     await _write(() async {
       await db.setSetting('vault_path', path.trim());
       await db.setSetting('retention_days', days.toString());
+      await db.setSetting('attachment_folder', attachmentFolder.trim());
     });
   }
 
@@ -492,6 +498,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         url ?? Uri.parse('https://invalid.invalid/')).markdown;
       var tags = '';
       var includeNotes = false;
+      var includeImages = false;
+      final attachmentFolder = await db.getSetting('attachment_folder') ?? 'Attachments';
+      if (!mounted) return;
       var openAfter = false;
       var title = entry.title;
       final accepted = await showDialog<bool>(
@@ -508,6 +517,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   onChanged: (v) => title = v),
                 TextFormField(decoration: InputDecoration(labelText: labels.tags),
                   onChanged: (v) => tags = v),
+                CheckboxListTile(
+                  title: Text(labels.copyAuthorizedImages),
+                  value: includeImages,
+                  onChanged: (v) => update(() => includeImages = v ?? false),
+                ),
                 CheckboxListTile(
                   title: Text(labels.personalNotes),
                   value: includeNotes,
@@ -533,10 +547,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         title: title.trim(),
         sourceName: sourceName,
         source: source,
-        markdown: (article?.markdown ?? fallback).replaceAllMapped(
-          RegExp(r'!\[((?:\\.|[^\]\\])*)\]\((https?://[^)\s]+)\)'),
-          (match) => '[' + match[1]! + '](' + match[2]! + ')',
-        ) +
+        markdown: (article?.markdown ?? fallback) +
             (url == null ? '' : '\n\n' + url.toString()),
         status: article == null ? 'partial' : 'extracted',
         url: url,
@@ -544,10 +555,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         author: entry.author,
         tags: tags.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
       );
+      final authorizedImages = <Uri, CachedImage>{};
+      if (includeImages) {
+        final cache = await articleMediaCache();
+        for (final uri in exportImageUris(document.markdown)) {
+          final image = await cache.read(uri);
+          if (image != null) authorizedImages[uri] = image;
+        }
+      }
+      if (!mounted) return;
       final exporter = VaultExporter(Directory(vault));
       ExportResult result;
       try {
-        result = await exporter.write(document, personalNotes: includeNotes);
+        result = await exporter.write(document, personalNotes: includeNotes,
+          attachmentFolder: attachmentFolder, authorizedImages: authorizedImages);
       } on ExistingNote catch (existing) {
         if (!mounted) return;
         final policy = await showDialog<String>(
@@ -570,6 +591,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         }
         result = await exporter.write(document,
           personalNotes: includeNotes,
+          attachmentFolder: attachmentFolder, authorizedImages: authorizedImages,
           policy: policy == 'copy' ? ExistingNotePolicy.copy : ExistingNotePolicy.overwrite);
       }
       await db.recordExport(entry.id, result.relativePath, result.sha256);

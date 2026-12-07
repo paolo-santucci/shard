@@ -28,7 +28,7 @@
   "settingsInvalid": "Invalid vault path or retention value.",
   "chooseVault": "Configure your Obsidian vault in Settings.",
   "export": "Export to Obsidian",
-  "partialExport": "Only the available text is exported; images are not included.",
+  "partialExport": "Only available content will be exported. Images not copied locally remain links.",
   "noteTitle": "Note title",
   "tags": "Additional tags (comma separated)",
   "personalNotes": "Add personal notes section",
@@ -63,5 +63,7 @@
   "removeSubscription": "Remove subscription",
   "protectedItems": "Saved items and items shared with other subscriptions are protected.",
   "keepItems": "Keep items",
-  "removeItems": "Remove unprotected items"
+  "removeItems": "Remove unprotected items",
+  "copyAuthorizedImages": "Copy cached images I have permission to export",
+  "attachmentFolder": "Vault-relative attachments folder"
 }
