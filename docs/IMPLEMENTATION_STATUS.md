@@ -41,3 +41,9 @@ Added a bounded, raster-only on-demand cache with 500 MB LRU default, foreground
 ## Vault attachments
 
 The exporter now accepts explicitly authorized cached raster images, publishes content-addressed attachments with atomic exclusive creation, and writes vault-relative wiki links. Missing or unauthorized images remain ordinary links. Attachment directory is configurable; image cache access is serialized through a shared instance. Added a deduplication test; final CI remains pending.
+
+## Foreground batch exchange
+
+Added manifest validation, bounded pull/push, per-writer gap deferral and authorized immutable staged uploads. A two-writer fixture covers independent field convergence and ambiguous upload retry. This is a protocol test path only: the application still does not enroll or synchronize real user data. Domain materialization, source classification, credentials and real-server verification are unresolved gates.
+
+CI run 47923318566 reported every job step successful, including Fedora analysis, tests and Linux release build. That run precedes the image cache and attachment changes; it is not evidence that the latest revision passes.
