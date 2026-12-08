@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -127,7 +128,7 @@ def snapshot(db, output):
         manifest = {
             "formatVersion": 1, "schemaVersion": SCHEMA, "application": "Shard",
             "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "containsSecrets": False,
+            "containsCredentialStore": False,
         }
         manifest_bytes = json_bytes(manifest)
         checksums = {
@@ -220,6 +221,7 @@ def restore(db, backup, previous):
 
 def subscriptions(db, output):
     with contextlib.closing(connect(db, readonly=True)) as con:
+        con.execute("BEGIN")
         check_db(con)
         rows = con.execute(
             "SELECT id,url,name,source_type,enabled,retention_days "
@@ -337,13 +339,92 @@ def import_subscriptions(db, source):
         check_db(con)
 
 
+# A ready marker is written only after validating the exact staged bytes.
+# The app executes restore-pending before opening its database. A failed or
+# interrupted restore is never retried automatically.
+PENDING = ".shard-restore-pending"
+PROCESSING = ".shard-restore-processing"
+
+
+def prepare_restore(db, source):
+    if not source.is_file() or source.is_symlink() or source.stat().st_size > MAX_DB + MAX_JSON:
+        raise ValueError("Invalid archive")
+    pending = db.parent / PENDING
+    if (db.parent / PROCESSING).exists():
+        raise ValueError("Review interrupted recovery first")
+    pending.mkdir(mode=0o700)
+    try:
+        archive = pending / "archive.zip"
+        total = 0
+        with open(source, "rb") as src, open(archive, "xb") as dst:
+            for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                total += len(chunk)
+                if total > MAX_DB + MAX_JSON:
+                    raise ValueError("Archive exceeds limit")
+                dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+        target = pending / "validation.sqlite"
+        extract_checked(archive, target)
+        with contextlib.closing(connect(db, readonly=True)) as current:
+            expected = check_db(current)
+        with contextlib.closing(connect(target, readonly=True)) as recovered:
+            if check_db(recovered) != expected:
+                raise ValueError("Backup schema differs from installed schema")
+        target.unlink()
+        with open(pending / "ready", "xb") as marker:
+            marker.flush()
+            os.fsync(marker.fileno())
+        fd = os.open(pending, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except BaseException:
+        shutil.rmtree(pending)
+        raise
+
+
+def cancel_pending(db):
+    pending = db.parent / PENDING
+    if pending.is_symlink() or not pending.is_dir():
+        raise ValueError("No staged recovery")
+    if any(entry.is_symlink() or not entry.is_file() or
+           entry.name not in {"archive.zip", "ready", "validation.sqlite"}
+           for entry in pending.iterdir()):
+        raise ValueError("Unexpected staged files")
+    shutil.rmtree(pending)
+
+
+def restore_pending(db):
+    pending = db.parent / PENDING
+    processing = db.parent / PROCESSING
+    if pending.is_symlink() or not pending.is_dir() or processing.exists():
+        raise ValueError("Review pending or interrupted recovery")
+    if {entry.name for entry in pending.iterdir()} != {"ready", "archive.zip"} or any(
+        entry.is_symlink() or not entry.is_file() for entry in pending.iterdir()
+    ):
+        raise ValueError("Recovery is not ready")
+    pending.rename(processing)
+    restore(db, processing / "archive.zip", processing / "before.zip")
+    # Keep the pre-restore ZIP, not the staged copy of the user's archive.
+    (processing / "archive.zip").unlink()
+    (processing / "ready").unlink()
+    history = db.parent / (".shard-recovery-" + os.urandom(16).hex())
+    processing.rename(history)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, type=Path, help="Initialized Shard database")
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("backup", "subscriptions"):
+    for command in ("backup", "subscriptions", "backup-live", "subscriptions-live"):
         p = sub.add_parser(command)
         p.add_argument("output", type=Path)
+    p = sub.add_parser("prepare-restore")
+    p.add_argument("source", type=Path)
+    sub.add_parser("cancel-pending")
+    sub.add_parser("restore-pending")
     p = sub.add_parser("import-subscriptions")
     p.add_argument("source", type=Path)
     p = sub.add_parser("restore")
@@ -353,15 +434,29 @@ def main():
     p.add_argument("--confirm-replace", action="store_true", required=True)
     args = parser.parse_args()
     try:
-        with locked_database(args.db):
-            if args.command == "backup":
-                snapshot(args.db, args.output)
-            elif args.command == "subscriptions":
-                subscriptions(args.db, args.output)
-            elif args.command == "import-subscriptions":
-                import_subscriptions(args.db, args.source)
-            else:
-                restore(args.db, args.backup, args.previous)
+        # SQLite's online backup API produces a consistent read-only snapshot
+        # while the app holds its installation lock. Destructive operations
+        # still require the exclusive offline lock.
+        if args.command == "backup-live":
+            snapshot(args.db, args.output)
+        elif args.command == "subscriptions-live":
+            subscriptions(args.db, args.output)
+        elif args.command == "prepare-restore":
+            prepare_restore(args.db, args.source)
+        elif args.command == "cancel-pending":
+            cancel_pending(args.db)
+        else:
+            with locked_database(args.db):
+                if args.command == "restore-pending":
+                    restore_pending(args.db)
+                elif args.command == "backup":
+                    snapshot(args.db, args.output)
+                elif args.command == "subscriptions":
+                    subscriptions(args.db, args.output)
+                elif args.command == "import-subscriptions":
+                    import_subscriptions(args.db, args.source)
+                else:
+                    restore(args.db, args.backup, args.previous)
     except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile) as exc:
         # CLI errors avoid dumping database rows, credentials or archive contents.
         parser.exit(1, "Shard backup operation failed: " + type(exc).__name__ + "\n")

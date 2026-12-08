@@ -125,5 +125,18 @@
   "syncFolder": "Condividi cartella in WebDAV",
   "syncFolderConsent": "Il nome della cartella e le associazioni alle sorgenti RSS pubbliche autorizzate saranno conservati da remoto. Tutte le associazioni esistenti devono essere autorizzate. I nomi condivisi futuri e le associazioni pubbliche verranno sincronizzati; quelle private restano locali.",
   "syncFolderFailed": "Cartella non condivisa. Verifica che il workspace supporti le cartelle e che tutti i membri siano autorizzati.",
-  "syncFolderRename": "Rinomina cartella condivisa (nome sincronizzato)"
+  "syncFolderRename": "Rinomina cartella condivisa (nome sincronizzato)",
+  "recoveryTitle": "Backup e ripristino",
+  "recoveryPrivacy": "I backup contengono dati personali e non sono cifrati. Conservali in una cartella privata. L'adattatore Fedora richiede Python 3.",
+  "recoveryBackup": "Crea backup ZIP",
+  "recoverySubscriptions": "Esporta sottoscrizioni JSON",
+  "recoveryPrepare": "Prepara ripristino al prossimo avvio",
+  "recoveryCancel": "Annulla ripristino preparato",
+  "recoveryAbsolutePath": "Percorso assoluto del file, incluso il nome",
+  "recoveryConfirm": "Al prossimo avvio l'archivio verificato sostituirà il database locale. Una copia ZIP precedente sarà conservata nella directory dati dell'app. L'installazione ripristinata sarà disconnessa da WebDAV. Chiudi e riapri Shard quando vuoi procedere.",
+  "recoveryPending": "Ripristino preparato. Chiudi e riapri Shard per applicarlo.",
+  "recoveryCancelled": "Ripristino preparato annullato.",
+  "recoveryRestored": "Database ripristinato. Backup precedente conservato nella directory dati dell'app. Sincronizzazione disconnessa.",
+  "recoverySaved": "Backup o elenco sottoscrizioni salvato.",
+  "recoveryFailed": "Ripristino o backup non riuscito o interrotto. I dati esistenti o la copia precedente sono conservati; verifica i file di recupero prima di riprovare."
 }

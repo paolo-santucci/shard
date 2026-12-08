@@ -22,9 +22,12 @@ import 'embedded_browser.dart';
 import 'cached_article_image.dart';
 import 'sync_controller.dart';
 import 'diagnostics.dart';
+import 'recovery.dart';
 import 'package:shard_persistence/public_sync_domain.dart';
 
 final diagnosticsProvider = Provider<DiagnosticLog?>((ref) => null);
+final recoveryProvider = Provider<RecoveryService?>((ref)=>null);
+final recoveryStartupProvider = Provider<RecoveryStartup>((ref)=>RecoveryStartup.none);
 
 final databaseProvider = Provider<ReaderDatabase>((ref) {
   throw StateError('Database must be provided at the composition root.');
@@ -57,6 +60,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final directory = await getApplicationSupportDirectory();
   await directory.create(recursive: true);
+  final recovery = RecoveryService(directory);
+  final startupRecovery = await recovery.restoreAtStartup();
   // Keep the advisory lock alive for the process. The offline recovery
   // adapter refuses to operate while another Shard instance holds it.
   final lock = await File(directory.path + Platform.pathSeparator + '.shard.lock')
@@ -77,7 +82,9 @@ Future<void> main() async {
   await cache.setLimit(cacheMb.clamp(0, 10000) * 1000000);
   runApp(ProviderScope(
     overrides: [databaseProvider.overrideWithValue(db),
-      diagnosticsProvider.overrideWithValue(DiagnosticLog(Directory(directory.path + Platform.pathSeparator + 'diagnostics')))],
+      diagnosticsProvider.overrideWithValue(DiagnosticLog(Directory(directory.path + Platform.pathSeparator + 'diagnostics'))),
+      recoveryProvider.overrideWithValue(recovery),
+      recoveryStartupProvider.overrideWithValue(startupRecovery)],
     child: const ShardApp(),
   ));
 }
@@ -159,6 +166,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _initialize() async {
+    final recovery = ref.read(recoveryStartupProvider);
+    if (recovery != RecoveryStartup.none && mounted) {
+      final labels = AppLocalizations.of(context)!;
+      _message(recovery == RecoveryStartup.restored ? labels.recoveryRestored : labels.recoveryFailed);
+    }
     await _sync.initialize();
     if (mounted) await _autoRefresh();
   }
@@ -817,6 +829,70 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
+  Future<void> _recoverySettings() async {
+    final service = ref.read(recoveryProvider);
+    if (service == null) return;
+    final labels = AppLocalizations.of(context)!;
+    final pending = await service.pending.exists();
+    final processing = await service.processing.exists();
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context:context,
+      builder:(context)=>AlertDialog(
+        title:Text(labels.recoveryTitle),
+        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          Text(labels.recoveryPrivacy),
+          const SizedBox(height:8),
+          SelectableText(service.directory.path),
+          if (pending) Text(labels.recoveryPending),
+          if (processing) Text(labels.recoveryFailed),
+          TextButton(onPressed:()=>Navigator.pop(context,'backup'),child:Text(labels.recoveryBackup)),
+          TextButton(onPressed:()=>Navigator.pop(context,'subscriptions'),child:Text(labels.recoverySubscriptions)),
+          if (!pending && !processing)
+            TextButton(onPressed:()=>Navigator.pop(context,'restore'),child:Text(labels.recoveryPrepare)),
+          if (pending)
+            TextButton(onPressed:()=>Navigator.pop(context,'cancelRestore'),child:Text(labels.recoveryCancel)),
+        ])),
+        actions:[TextButton(onPressed:()=>Navigator.pop(context),child:Text(labels.cancel))],
+      ),
+    );
+    if (!mounted || action == null) return;
+    try {
+      if (action == 'cancelRestore') {
+        await service.cancelRestore();
+        if (mounted) _message(labels.recoveryCancelled);
+        return;
+      }
+      final path = await _askText(labels.recoveryAbsolutePath,'');
+      if (!mounted || path == null) return;
+      if (action == 'restore') {
+        final accepted = await showDialog<bool>(
+          context:context,
+          builder:(context)=>AlertDialog(
+            title:Text(labels.recoveryPrepare),
+            content:Text(labels.recoveryConfirm),
+            actions:[
+              TextButton(onPressed:()=>Navigator.pop(context,false),child:Text(labels.cancel)),
+              FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text(labels.confirm)),
+            ],
+          ),
+        );
+        if (accepted != true || !mounted) return;
+        await service.prepareRestore(path.trim());
+        if (mounted) _message(labels.recoveryPending);
+      } else {
+        if (action == 'backup') {
+          await service.backup(path.trim());
+        } else {
+          await service.subscriptions(path.trim());
+        }
+        if (mounted) _message(labels.recoverySaved);
+      }
+    } catch (_) {
+      if (mounted) _message(labels.recoveryFailed);
+    }
+  }
+
   Future<void> _storageSettings() async {
     final db = ref.read(databaseProvider);
     final labels = AppLocalizations.of(context)!;
@@ -837,6 +913,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             TextButton(onPressed: () => Navigator.pop(context, 'clear'), child: Text(labels.clearCache)),
             TextButton(onPressed: () => Navigator.pop(context, 'retention'), child: Text(labels.runRetention)),
             TextButton(onPressed: () => Navigator.pop(context, 'optimize'), child: Text(labels.optimizeDatabase)),
+            TextButton(onPressed:()=>Navigator.pop(context,'recovery'),child:Text(labels.recoveryTitle)),
           ],
         )),
         actions: [
@@ -846,6 +923,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       ),
     );
     if (action == null || !mounted) return;
+    if (action=='recovery') { await _recoverySettings(); return; }
     await _write(() async {
       if (action == 'clear') {
         await cache.clear();

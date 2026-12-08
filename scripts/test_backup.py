@@ -107,5 +107,34 @@ class BackupTest(unittest.TestCase):
             backup.import_subscriptions(self.db, path)
 
 
+    def test_prepare_and_restart_restore(self):
+        archive = self.root / "backup.zip"
+        backup.snapshot(self.db, archive)
+        backup.prepare_restore(self.db, archive)
+        self.assertTrue((self.root / backup.PENDING / "ready").is_file())
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            con.execute("UPDATE local_settings SET value='changed' WHERE key='vault_path'")
+            con.commit()
+        with backup.locked_database(self.db):
+            backup.restore_pending(self.db)
+        self.assertFalse((self.root / backup.PENDING).exists())
+        self.assertFalse((self.root / backup.PROCESSING).exists())
+        self.assertEqual(len(list(self.root.glob(".shard-recovery-*/before.zip"))), 1)
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            self.assertEqual(con.execute("SELECT value FROM local_settings WHERE key='vault_path'").fetchone(), ("original",))
+
+    def test_cancel_and_invalid_staging(self):
+        archive = self.root / "backup.zip"
+        backup.snapshot(self.db, archive)
+        backup.prepare_restore(self.db, archive)
+        backup.cancel_pending(self.db)
+        self.assertFalse((self.root / backup.PENDING).exists())
+        invalid = self.root / "invalid.zip"
+        invalid.write_text("invalid")
+        with self.assertRaises(zipfile.BadZipFile):
+            backup.prepare_restore(self.db, invalid)
+        self.assertFalse((self.root / backup.PENDING).exists())
+
+
 if __name__ == "__main__":
     unittest.main()

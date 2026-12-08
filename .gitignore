@@ -20,3 +20,6 @@ apps/reader/linux/
 
 __pycache__/
 *.pyc
+
+# Generated from the canonical recovery adapter at bootstrap.
+apps/reader/assets/recovery/backup.py

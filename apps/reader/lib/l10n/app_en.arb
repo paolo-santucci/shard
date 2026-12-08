@@ -125,5 +125,18 @@
   "syncFolder": "Share folder in WebDAV",
   "syncFolderConsent": "The folder name and memberships of authorized public RSS sources will be retained remotely. All existing members must be authorized. Future shared names and public-source assignments will synchronize; private-source memberships stay local.",
   "syncFolderFailed": "Folder not shared. Check that the workspace supports folders and all existing members are authorized.",
-  "syncFolderRename": "Rename shared folder (name will synchronize)"
+  "syncFolderRename": "Rename shared folder (name will synchronize)",
+  "recoveryTitle": "Backup and recovery",
+  "recoveryPrivacy": "Backups contain personal content and are not encrypted. Store them in a private folder. The Fedora recovery adapter requires Python 3.",
+  "recoveryBackup": "Create ZIP backup",
+  "recoverySubscriptions": "Export subscriptions JSON",
+  "recoveryPrepare": "Prepare restore for next start",
+  "recoveryCancel": "Cancel staged restore",
+  "recoveryAbsolutePath": "Absolute file path (including file name)",
+  "recoveryConfirm": "On the next app start, the validated archive will replace the local database. A pre-restore ZIP is retained in the application support directory. The restored installation will be disconnected from WebDAV. Close and reopen Shard when ready.",
+  "recoveryPending": "Restore prepared. Close and reopen Shard to apply it.",
+  "recoveryCancelled": "Staged restore cancelled.",
+  "recoveryRestored": "Database restored. Previous backup retained in the application support directory. Sync is disconnected.",
+  "recoverySaved": "Backup or subscription list saved.",
+  "recoveryFailed": "Recovery operation failed or was interrupted. Existing data or the pre-restore archive is retained; inspect recovery files before retrying."
 }

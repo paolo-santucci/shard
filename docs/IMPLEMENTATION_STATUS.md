@@ -92,3 +92,7 @@ REF-06/07: bounded local JSON-lines diagnostics accept typed events only, with d
 ## Public organization synchronization V3
 
 Added explicitly shared folders, deterministic membership presence, deferred parent materialization, terminal folder deletion, and bounded numeric retention/refresh settings. V1/V2 do not acquire V3 rights. Arbitrary templates and private memberships remain local; see ADR-020. Two-installation fixtures cover share, rename, unlink, deletion, safe settings, and old consent. CI pending.
+
+## Graphical local recovery
+
+DAT-08/09: storage settings now invoke consistent online SQLite backup and subscription JSON export with the bundled Python adapter. Restore explicitly validates/stages the selected ZIP, supports cancellation, and runs before database opening at the next startup under the offline lock. Retains a pre-restore ZIP, does not automatically retry interrupted processing. New Python fixtures cover staging, restart replacement, cancellation and invalid ZIP. Python 3 is an explicit Fedora runtime dependency. CI pending; real native graphical recovery and crash-injection validation still open.

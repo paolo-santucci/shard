@@ -17,3 +17,7 @@ This implementation is deliberately CLI-only; GUI storage controls and JSON impo
 ## Subscription JSON import
 
 With Shard closed, run `python3 scripts/backup.py --db /path/to/reader.sqlite import-subscriptions /path/to/subscriptions.json`. Imports v1 public RSS/Atom/YouTube lists without fetching content, preserves existing sources, and merges folder memberships. The operation rejects malformed lists and refuses enrolled installations; restore or detach into a disconnected installation first. Back up the database before importing. No credentials or Instagram profile list are imported.
+
+## Graphical backup and restart recovery
+
+Settings → Local storage → Backup and recovery invokes the bundled canonical Python adapter. Python 3 is a local Fedora runtime dependency. Enter an absolute output ZIP/JSON path; existing outputs are not overwritten. Online SQLite backup is read-only and consistent. Restore validates and copies the exact archive to a private pending directory, can be cancelled, and is applied at next app startup before the app database is opened. The offline lock still protects replacement. On success the pre-restore archive is retained as `.shard-recovery-*/before.zip` under application support. An interrupted `.shard-restore-processing` directory blocks automatic retry; inspect it with the app closed. Import of subscription JSON remains an offline CLI operation. No periodic recovery or network service is installed.
