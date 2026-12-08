@@ -43,7 +43,7 @@ SYNC_TABLES = {
 SETTINGS = {
     "vault_path", "attachment_folder", "retention_days", "export_open_after",
     "rss_minutes", "youtube_minutes", "rss_concurrency", "youtube_concurrency",
-    "rss_per_host", "cache_limit_mb", "home_view", "list_mode", "theme_mode", "hide_shorts",
+    "rss_per_host", "cache_limit_mb", "home_view", "list_mode", "theme_mode", "hide_shorts", "reader_scale", "reader_width",
     *("template:" + source for source in ("rss", "youtube", "instagram")),
     *("notes:" + source for source in ("rss", "youtube", "instagram")),
 }

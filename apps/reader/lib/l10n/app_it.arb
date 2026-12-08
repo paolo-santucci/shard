@@ -183,5 +183,10 @@
   "mockPlay": "Simula riproduzione",
   "mockPause": "Simula pausa",
   "mockPrevious": "Elemento precedente",
-  "mockNext": "Elemento successivo"
+  "mockNext": "Elemento successivo",
+  "articleSearch": "Cerca nell'articolo",
+  "articleMatches": "Corrispondenze",
+  "readerTextSize": "Dimensione testo lettore",
+  "readerTextWidth": "Larghezza colonna lettore",
+  "readingTime": "Tempo di lettura stimato"
 }

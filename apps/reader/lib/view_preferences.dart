@@ -2,6 +2,11 @@
 enum HomeView { all, rss, youtube, instagram, unread, saved }
 enum ListMode { automatic, compact, cards }
 
+double boundedPreference(String? raw,double fallback,double min,double max) {
+  final value=double.tryParse(raw??'');
+  return value==null || !value.isFinite || value<min || value>max?fallback:value;
+}
+
 T enumPreference<T extends Enum>(List<T> values,String? stored,T fallback) {
   for (final value in values) {
     if (value.name == stored) return value;

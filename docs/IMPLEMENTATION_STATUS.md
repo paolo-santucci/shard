@@ -166,3 +166,7 @@ YT-01/SUB-01: an explicit one-shot test lookup calls channels.list forHandle on 
 IG-03/05/07: in-memory fixture models and an explicitly labelled renderer demo provide photos, mixed carousels, Reel filtering, profile-grouped chronological stories, expiry filtering and manual media navigation. Video controls simulate play/pause only, reset on navigation and never autoplay. No accounts, network, real media, persistence, vault export or sync are involved. Pure Dart and widget fixtures added. This is a mock navigation/renderer scaffold, not validation of actual Instagram playback or authorized acquisition. CI pending.
 
 Corrected the Media RSS fixture to assert decoded HTML image URLs rather than serialized entity spelling. The escaped forward slash is valid HTML; the earlier assertion failed in CI 48171929805. Adjusted the synthetic gallery widget fixture viewport and parenthesized its switch expression. Revalidation pending.
+
+## Article reading controls
+
+RSS-04: local persisted text scale and reading column width, approximate reading time (220 whitespace-delimited words/min), and literal case-insensitive in-article search with selectable highlighted excerpts. Search is over the current sanitized plain-text representation; it does not yet scroll the rich Markdown body to each match. These device preferences remain local and are included in backup. New search fixture; CI pending.

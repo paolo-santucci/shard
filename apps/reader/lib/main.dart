@@ -30,6 +30,7 @@ import 'recovery.dart';
 import 'view_preferences.dart';
 import 'connectivity_hints.dart';
 import 'social_preview.dart';
+import 'article_search.dart';
 import 'package:shard_persistence/public_sync_domain.dart';
 
 final connectivityHintsProvider = Provider<Stream<ConnectivityHint>>((ref) => const Stream.empty());
@@ -146,6 +147,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   bool _fullDetail = false;
   double _navigationWidth = 220;
   double _listWidth = 320;
+  double _readerScale=1;
+  double _readerWidth=760;
   String? _lastView;
   int _windowLimit=100;
   int _loadedWindowLimit=0;
@@ -227,12 +230,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
     final mode = enumPreference(ListMode.values,await db.getSetting('list_mode'),ListMode.automatic);
     final theme = enumPreference(ThemeMode.values,await db.getSetting('theme_mode'),ThemeMode.system);
+    final scale=boundedPreference(await db.getSetting('reader_scale'),1,0.8,1.8);
+    final width=boundedPreference(await db.getSetting('reader_width'),760,420,1200);
     if (!mounted) return;
     ref.read(themeModeProvider.notifier).state = theme;
     setState(() {
       _home = home;
       _listMode = mode;
       _hiddenShorts = hiddenShorts;
+      _readerScale=scale;
+      _readerWidth=width;
       _filter = home == HomeView.unread ? FeedFilter.unread : home == HomeView.saved ? FeedFilter.saved : FeedFilter.all;
       _sourceType = {HomeView.rss,HomeView.youtube,HomeView.instagram}.contains(home) ? home.name : null;
     });
@@ -1200,11 +1207,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     var home = _home;
     var mode = _listMode;
     var theme = ref.read(themeModeProvider);
+    var scale=_readerScale;
+    var width=_readerWidth;
     final accepted = await showDialog<bool>(
       context:context,
       builder:(context)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
         title:Text(labels.viewSettings),
-        content:Column(mainAxisSize:MainAxisSize.min,children:[
+        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
           DropdownButtonFormField<HomeView>(
             initialValue:home,decoration:InputDecoration(labelText:labels.homeView),
             items:[for(final value in HomeView.values) DropdownMenuItem(value:value,
@@ -1238,7 +1247,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               }))],
             onChanged:(v)=>update(()=>theme=v??ThemeMode.system),
           ),
-        ]),
+          Text(labels.readerTextSize+' '+(scale*100).round().toString()+'%'),
+          Slider(value:scale,min:0.8,max:1.8,divisions:10,onChanged:(v)=>update(()=>scale=v)),
+          Text(labels.readerTextWidth+' '+width.round().toString()+' px'),
+          Slider(value:width,min:420,max:1200,divisions:13,onChanged:(v)=>update(()=>width=v)),
+        ])),
         actions:[
           TextButton(onPressed:()=>Navigator.pop(context,false),child:Text(labels.cancel)),
           FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text(labels.confirm)),
@@ -1250,11 +1263,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       await db.setSetting('home_view',home.name);
       await db.setSetting('list_mode',mode.name);
       await db.setSetting('theme_mode',theme.name);
+      await db.setSetting('reader_scale',scale.toString());
+      await db.setSetting('reader_width',width.toString());
       if (!mounted) return;
       ref.read(themeModeProvider.notifier).state=theme;
       setState(() {
         _home=home;
         _listMode=mode;
+        _readerScale=scale;
+        _readerWidth=width;
         _acceptNew=true;
       });
     });
@@ -1695,6 +1712,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final url = webUri(selectedEntry.url);
       final formatted = formatFeedContent(selectedEntry.feedContent,
         url ?? Uri.parse('https://invalid.invalid/'));
+      final plain=_showFeed?formatted.plainText:article?.plainText??formatted.plainText;
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -1737,17 +1755,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             if (state?.exported == true) const Icon(Icons.file_present),
           ]),
           if (_articleLoading) const LinearProgressIndicator(),
+          if(plain.isNotEmpty) Wrap(crossAxisAlignment:WrapCrossAlignment.center,children:[
+            Text(labels.readingTime+' ~ '+readingMinutes(plain).toString()+' min'),
+            TextButton.icon(onPressed:()=>showDialog<void>(context:context,builder:(_)=>ArticleSearchDialog(plain)),
+              icon:const Icon(Icons.search),label:Text(labels.articleSearch)),
+          ]),
           Text(article == null || _showFeed ? labels.partial : labels.extracted,
             style: Theme.of(context).textTheme.labelMedium),
           const SizedBox(height: 12),
-          MarkdownBody(
+          Center(child:ConstrainedBox(constraints:BoxConstraints(maxWidth:_readerWidth),
+            child:Theme(data:Theme.of(context).copyWith(textTheme:Theme.of(context).textTheme.apply(fontSizeFactor:_readerScale)),
+            child:MarkdownBody(
             data: _showFeed ? formatted.markdown : article?.markdown ?? formatted.markdown,
             selectable: true,
             onTapLink: (_, href, _) => unawaited(_openExternal(href)),
             sizedImageBuilder: (image) => CachedArticleImage(
               key: ValueKey(image.uri), uri: image.uri, alt: image.alt ?? '',
             ),
-          ),
+          )))),
           if ({'video','shortVideo'}.contains(selectedEntry.kind))
             Text(selectedEntry.kind=='shortVideo'?labels.confirmedShort:labels.unknownVideoKind),
           if ({'video','shortVideo'}.contains(selectedEntry.kind))

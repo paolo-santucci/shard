@@ -183,5 +183,10 @@
   "mockPlay": "Simulate play",
   "mockPause": "Simulate pause",
   "mockPrevious": "Previous fixture",
-  "mockNext": "Next fixture"
+  "mockNext": "Next fixture",
+  "articleSearch": "Find in article",
+  "articleMatches": "Matches",
+  "readerTextSize": "Reader text size",
+  "readerTextWidth": "Reader column width",
+  "readingTime": "Estimated reading time"
 }
