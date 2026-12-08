@@ -252,16 +252,19 @@ class ReaderDatabase extends _$ReaderDatabase {
     );
     for (final item in page.items) {
       if (await (select(evictedEntries)..where((t) => t.itemId.equals(item.id))).getSingleOrNull() != null) continue;
-      final old = item.kind.name == 'video' ? await (select(feedEntries)..where((t)=>t.id.equals(item.id))).getSingleOrNull() : null;
+      // Refresh changes content, not the first acquisition clock. This is
+      // also the fallback chronological/retention key for undated items.
+      final old = await (select(feedEntries)..where((t)=>t.id.equals(item.id))).getSingleOrNull();
+      final preserveShort = item.kind.name == 'video' && old?.kind == 'shortVideo';
       await into(feedEntries).insertOnConflictUpdate(
         FeedEntriesCompanion.insert(
           id: item.id,
           externalId: item.externalId,
           title: item.title,
-          kind: old?.kind == 'shortVideo' ? 'shortVideo' : item.kind.name,
-          url: Value(old?.kind == 'shortVideo' ? old?.url : item.url?.toString()),
-          publishedAt: Value(item.publishedAt),
-          fetchedAt: item.fetchedAt,
+          kind: preserveShort ? 'shortVideo' : item.kind.name,
+          url: Value(preserveShort ? old?.url : item.url?.toString()),
+          publishedAt: Value(item.publishedAt ?? old?.publishedAt),
+          fetchedAt: old?.fetchedAt ?? item.fetchedAt,
           feedContent: item.feedContent,
           author: Value(item.author),
         ),

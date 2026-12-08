@@ -218,4 +218,35 @@ void main() {
       'reader_source_membership','reader_folder_membership',
     ]));
   });
+
+  test('refresh preserves first acquisition and known publication date across sources', () async {
+    final db=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final first=DateTime.utc(2026,1,1);
+    final latest=DateTime.utc(2026,12,8);
+    final published=DateTime.utc(2025,12,30);
+    final a=Uri.parse('https://example.test/a.rss');
+    final b=Uri.parse('https://example.test/b.rss');
+    FeedPage page(DateTime fetched,DateTime? date,String title)=>FeedPage(
+      title:'Fixture',sourceType:SourceType.rss,
+      items:[for(final id in ['undated','dated'])
+        FeedItem(id:id,externalId:id,title:title,kind:ContentKind.article,
+          fetchedAt:fetched,publishedAt:id=='dated'?date:null)]);
+    await db.storePage(a,page(first,published,'Original'));
+    await db.setRead('undated',true);
+    await db.setRead('dated',true);
+    await db.storePage(a,page(latest,null,'Updated'));
+    await db.storePage(b,page(latest,null,'Updated again'));
+    final rows={for(final row in await db.watchEntries().first) row.id:row};
+    expect(rows['undated']?.fetchedAt.toUtc(),first);
+    expect(rows['undated']?.publishedAt,isNull);
+    expect(rows['dated']?.fetchedAt.toUtc(),first);
+    expect(rows['dated']?.publishedAt?.toUtc(),published);
+    expect(rows['dated']?.title,'Updated again');
+    expect(await db.watchMemberships().first,hasLength(4));
+    expect(await db.applyConfiguredRetention(latest,90),2);
+    // A subsequent refresh must not resurrect locally evicted items.
+    await db.storePage(a,page(latest,null,'Refreshed'));
+    expect(await db.watchEntries().first,isEmpty);
+  });
 }

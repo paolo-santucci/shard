@@ -134,3 +134,7 @@ RSS-06/DAT-02: added schema v4 direct alias evidence and non-destructive local r
 ## Indexed reader projection
 
 The prior 8fbc445 Fedora run (48101086873) passed all checks, but the synthetic reader window measured 259.092 ms against the 200 ms target. Added a matching SQLite chronological expression index and reverse lookup indexes without a schema/wire change. Local isolated SQL reproduction confirmed removal of the temporary sort (roughly 200 ms to 0.3 ms warm; not a Fedora reader measurement). Older v3/v4 archives remain compatible; known derived indexes are validated and reconstructed. Added reopen/query-plan and backup fixtures, and a second 100k benchmark with 1,000 alias pairs. See ADR-024. Fedora CI pending.
+
+## Stable local acquisition time
+
+DAT-02/DAT-03: local feed refresh and cross-source re-acquisition now preserve the existing first-acquisition timestamp, and a missing publication date no longer erases a known one. New non-null provider publication dates can still update the item. Undated read items can therefore age out instead of being made perpetually recent by refresh. The existing remote metadata LWW protocol is unchanged; this is a local ingestion correction, not a new cross-device timestamp merge rule. Added a multi-source refresh/retention/eviction regression fixture. CI pending.
