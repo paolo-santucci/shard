@@ -119,5 +119,11 @@
   "refreshRateLimited": "Rate limited",
   "refreshAccessDenied": "Access denied",
   "refreshNotFound": "Source not found",
-  "refreshTimeout": "Timed out"
+  "refreshTimeout": "Timed out",
+  "syncOrganizationScope": "V3 also shares explicitly approved folders and memberships for approved public RSS sources, plus bounded retention and refresh intervals. No custom templates or local settings.",
+  "syncOrganizationConsent": "For new V3 workspaces I also authorize the numeric retention and refresh settings. Folders require separate approval.",
+  "syncFolder": "Share folder in WebDAV",
+  "syncFolderConsent": "The folder name and memberships of authorized public RSS sources will be retained remotely. All existing members must be authorized. Future shared names and public-source assignments will synchronize; private-source memberships stay local.",
+  "syncFolderFailed": "Folder not shared. Check that the workspace supports folders and all existing members are authorized.",
+  "syncFolderRename": "Rename shared folder (name will synchronize)"
 }

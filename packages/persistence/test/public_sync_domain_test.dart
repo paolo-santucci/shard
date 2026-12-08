@@ -68,4 +68,59 @@ void main() {
     await db.setRead(id,true);
     expect(await domain.journal.stage(),isNull);
   });
+
+  test('V3 shares explicitly approved folders and safe settings, not private memberships', () async {
+    final a = ReaderDatabase(NativeDatabase.memory());
+    final b = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(a.close);
+    addTearDown(b.close);
+    final public = Uri.parse('https://public.test/rss');
+    final private = Uri.parse('https://private.test/rss?token=fixture');
+    await a.storePage(public,FeedPage(title:'Public',sourceType:SourceType.rss,items:[]));
+    await a.storePage(private,FeedPage(title:'Private',sourceType:SourceType.rss,items:[]));
+    final folder = await a.createFolder('News');
+    final local = await a.createFolder('Private folder');
+    await a.setFolders(public.toString(),{folder});
+    await a.setFolders(private.toString(),{local});
+    final da = await PublicSyncDomain.attach(a,'fixture',joining:false,approvedSourceIds:{public.toString()});
+    final db = await PublicSyncDomain.attach(b,'fixture',joining:true,approvedSourceIds:{});
+    final storage = MemoryStorage();
+    SyncExchange exchange(PublicSyncDomain d) => SyncExchange(
+      journal:d.journal,storage:storage,workspace:d.workspace,writer:d.writer,
+      permitted:d.permitted,materialize:d.materialize,active:()=>true);
+    await expectLater(da.authorizeFolder(local),throwsStateError);
+    await da.authorizeFolder(folder);
+    await a.setSetting('retention_days','123');
+    await a.setSetting('vault_path','/secret/local');
+    await exchange(da).run();
+    await exchange(db).run();
+    expect((await b.watchFolders().first).single.name,'News');
+    expect((await b.watchFolderMemberships().first).single.subscriptionId,public.toString());
+    expect(await b.getSetting('retention_days'),'123');
+    expect(await b.getSetting('vault_path'),isNull);
+    await b.renameFolder(folder,'Updated');
+    await b.setFolders(public.toString(),{});
+    await exchange(db).run();
+    await exchange(da).run();
+    expect((await a.watchFolders().first).firstWhere((f)=>f.id==folder).name,'Updated');
+    expect((await a.watchFolderMemberships().first).any((m)=>m.subscriptionId==public.toString()),isFalse);
+    await b.removeFolder(folder);
+    await exchange(db).run();
+    await exchange(da).run();
+    expect((await a.watchFolders().first).single.id,local);
+    expect((await a.getSubscriptions()).length,2);
+  });
+
+  test('V2 workspace does not gain organization permissions', () async {
+    final db = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final folder = await db.createFolder('Local');
+    final domain = await PublicSyncDomain.attach(db,'fixture',joining:false,
+      approvedSourceIds:{},protocolMode:PublicSyncDomain.contentMode);
+    expect(domain.includesContent,isTrue);
+    expect(domain.includesOrganization,isFalse);
+    await expectLater(domain.authorizeFolder(folder),throwsStateError);
+    await db.setSetting('retention_days','100');
+    expect(await domain.journal.stage(),isNull);
+  });
 }

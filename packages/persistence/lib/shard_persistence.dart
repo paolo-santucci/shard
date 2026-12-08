@@ -374,10 +374,11 @@ class ReaderDatabase extends _$ReaderDatabase {
   Future<String?> getSetting(String key) async =>
       (await (select(localSettings)..where((t) => t.key.equals(key))).getSingleOrNull())?.value;
 
-  Future<void> setSetting(String key, String value) =>
-      into(localSettings).insertOnConflictUpdate(
-        LocalSettingsCompanion.insert(key: key, value: value),
-      ).then((_) {});
+  Future<void> setSetting(String key, String value, {bool emitSync = true}) => transaction(() async {
+    await into(localSettings).insertOnConflictUpdate(
+      LocalSettingsCompanion.insert(key:key,value:value));
+    if (emitSync) await publicSync?.recordSetting(key,value);
+  });
 
   Future<void> recordExport(String id, String relativePath, String hash) =>
       transaction(() async {
@@ -429,26 +430,31 @@ class ReaderDatabase extends _$ReaderDatabase {
     return id;
   }
 
-  Future<void> renameFolder(String id, String name) async {
+  Future<void> renameFolder(String id, String name) => transaction(() async {
     if (name.trim().isEmpty) throw const FormatException('Empty folder name');
     await (update(folders)..where((t) => t.id.equals(id))).write(
       FoldersCompanion(name: Value(name.trim())),
     );
-  }
+    await publicSync?.folderChanged(id,name.trim());
+  });
 
-  Future<void> removeFolder(String id) => transaction(() async {
+  Future<void> removeFolder(String id,{bool emitSync=true}) => transaction(() async {
+    if (emitSync) await publicSync?.folderRemoved(id);
     await (delete(folderSubscriptions)..where((t) => t.folderId.equals(id))).go();
     await (delete(folders)..where((t) => t.id.equals(id))).go();
   });
 
   Future<void> setFolders(String subscriptionId, Set<String> ids) =>
       transaction(() async {
+        final before = (await (select(folderSubscriptions)
+          ..where((t)=>t.subscriptionId.equals(subscriptionId))).get()).map((r)=>r.folderId).toSet();
         await (delete(folderSubscriptions)
           ..where((t) => t.subscriptionId.equals(subscriptionId))).go();
         for (final id in ids) {
           await into(folderSubscriptions).insert(
             FolderSubscriptionsCompanion.insert(folderId: id, subscriptionId: subscriptionId));
         }
+        await publicSync?.foldersChanged(subscriptionId,before,ids);
       });
 
   Future<void> setRetentionOverride(String id, int? days) => transaction(() async {

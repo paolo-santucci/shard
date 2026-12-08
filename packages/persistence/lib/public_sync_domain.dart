@@ -18,10 +18,12 @@ class PublicSyncDomain {
   PublicSyncDomain._(this.db, this.journal, this.workspace, this.writer, this.protocolMode);
 
   static const legacyMode = 'public-rss-test-v1';
-  static const mode = 'public-rss-content-test-v2';
+  static const contentMode = 'public-rss-content-test-v2';
+  static const mode = 'public-rss-organization-test-v3';
   final String protocolMode;
-  bool get includesContent => protocolMode == mode;
-  static bool supportsMode(Object? value) => value == mode || value == legacyMode;
+  bool get includesContent => protocolMode == mode || protocolMode == contentMode;
+  bool get includesOrganization => protocolMode == mode;
+  static bool supportsMode(Object? value) => value == mode || value == contentMode || value == legacyMode;
   final ReaderDatabase db;
   final SyncJournal journal;
   final String workspace;
@@ -97,6 +99,12 @@ class PublicSyncDomain {
       for (final source in sources.where((s) => approvedSourceIds.contains(s.id))) {
         await domain.authorizeSource(source.id);
       }
+      if (!joining && domain.includesOrganization) {
+        for (final key in _sharedSettings.keys) {
+          final value = await db.getSetting(key);
+          if (value != null) await domain.recordSetting(key,value);
+        }
+      }
     });
     db.publicSync = domain;
     return domain;
@@ -136,6 +144,23 @@ class PublicSyncDomain {
     'retentionDays' => value == null || (value is int && value >= 0 && value <= 36500),
     _ => false,
   };
+
+  // No arbitrary strings: paths, secrets, layout, cache limits, playback
+  // position and custom export template text are not allowed in this mode.
+  static const _sharedSettings = <String,(int,int)>{
+    'retention_days':(0,36500),
+    'rss_minutes':(1,1440),
+    'youtube_minutes':(1,1440),
+  };
+
+  static bool _validSetting(String key,Object? value) {
+    final range = _sharedSettings[key];
+    return range != null && value is int && value >= range.$1 && value <= range.$2;
+  }
+
+  static bool _folderName(Object? value) => value is String &&
+      value.trim().isNotEmpty && value.length <= 256 &&
+      !value.contains(RegExp(r'[\x00-\x1f\x7f]'));
 
   /// Strict allowlist checked both on received batches and before publication.
   bool permitted(SyncEvent event) {
@@ -179,6 +204,21 @@ class PublicSyncDomain {
         return split > 0 && _article.hasMatch(event.entityId.substring(0,split)) &&
           {'feed','article'}.contains(event.entityId.substring(split+1)) &&
           payload.length == 1 && hash is String && RegExp(r'^[a-f0-9]{64}$').hasMatch(hash);
+      }
+    }
+    if (includesOrganization) {
+      if (event.entityType == 'folder' && _id.hasMatch(event.entityId)) {
+        if (event.operation == 'delete') return payload.isEmpty;
+        return {'create','patch'}.contains(event.operation) &&
+            payload.length == 1 && _folderName(payload['name']);
+      }
+      if (event.entityType == 'folderSubscription' && event.operation == 'patch') {
+        final parts = event.entityId.split(':');
+        return parts.length == 2 && parts.every(_id.hasMatch) &&
+            payload.length == 1 && payload['present'] is bool;
+      }
+      if (event.entityType == 'setting' && event.operation == 'patch') {
+        return payload.length == 1 && _validSetting(event.entityId,payload['value']);
       }
     }
     return false;
@@ -231,6 +271,15 @@ class PublicSyncDomain {
       'url':source.url,'sourceType':source.sourceType,'name':source.name,
       'enabled':source.enabled,'retentionDays':source.retentionDays,
     });
+    if (includesOrganization) {
+      final folders = await (db.select(db.folderSubscriptions)
+        ..where((t)=>t.subscriptionId.equals(localId))).get();
+      for (final folder in folders) {
+        if (await isFolderShared(folder.folderId)) {
+          await _recordMembership(folder.folderId,instance,true);
+        }
+      }
+    }
     final items = await (db.select(db.feedEntrySources)
       ..where((t) => t.subscriptionId.equals(localId))).get();
     for (final link in items) {
@@ -384,6 +433,130 @@ class PublicSyncDomain {
       [id,kind,hash]);
   }
 
+  Future<bool> isFolderShared(String id) async =>
+      includesOrganization && (await journal.values('folder',id))?['name'] is String;
+
+  /// Sharing is a distinct, explicit user action. A folder already containing
+  /// any non-authorized source cannot be shared. Later local-only memberships
+  /// never enter the journal; shared folder names remain explicitly shared.
+  Future<void> authorizeFolder(String id) => db.transaction(() async {
+    if (!includesOrganization || suspended || !_id.hasMatch(id)) {
+      throw StateError('Folder sharing unavailable');
+    }
+    if (await isFolderShared(id)) return;
+    if (await journal.values('folder',id) == null) {
+      throw StateError('Deleted folder identity cannot be reused');
+    }
+    final folder = await (db.select(db.folders)..where((t)=>t.id.equals(id))).getSingleOrNull();
+    if (folder == null || !_folderName(folder.name)) throw StateError('Invalid folder');
+    final memberships = await (db.select(db.folderSubscriptions)
+      ..where((t)=>t.folderId.equals(id))).get();
+    for (final member in memberships) {
+      if (!await isSourceAuthorized(member.subscriptionId)) {
+        throw StateError('All existing folder members must be authorized');
+      }
+    }
+    await _append('folder',id,'create',{'name':folder.name});
+    for (final member in memberships) {
+      for (final instance in await _instances(member.subscriptionId)) {
+        await _recordMembership(id,instance,true);
+      }
+    }
+  });
+
+  Future<void> folderChanged(String id,String name) async {
+    if (!suspended && await isFolderShared(id)) {
+      await _append('folder',id,'patch',{'name':name});
+    }
+  }
+
+  Future<void> folderRemoved(String id) async {
+    if (!suspended && await isFolderShared(id)) {
+      await _append('folder',id,'delete',{});
+    }
+  }
+
+  Future<void> _recordMembership(String folder,String instance,bool present) async {
+    final id = folder+':'+instance;
+    if ((await journal.values('folderSubscription',id))?['present'] == present) return;
+    await _append('folderSubscription',id,'patch',{'present':present});
+  }
+
+  Future<void> foldersChanged(String source,Set<String> before,Set<String> after) async {
+    if (!includesOrganization || suspended) return;
+    final instances = await _instances(source);
+    if (instances.isEmpty) return;
+    for (final id in {...before,...after}) {
+      if (before.contains(id) == after.contains(id) || !await isFolderShared(id)) continue;
+      for (final instance in instances) {
+        await _recordMembership(id,instance,after.contains(id));
+      }
+    }
+  }
+
+  Future<void> recordSetting(String key,String raw) async {
+    if (!includesOrganization || suspended) return;
+    final value = int.tryParse(raw);
+    if (!_validSetting(key,value)) return;
+    if ((await journal.values('setting',key))?['value'] == value) return;
+    await _append('setting',key,'patch',{'value':value});
+  }
+
+  Future<void> _materializeFolder(String id) async {
+    final fields = await journal.values('folder',id);
+    if (fields == null) {
+      await db.removeFolder(id,emitSync:false);
+      return;
+    }
+    final name = fields['name'];
+    if (!_folderName(name)) return;
+    await db.into(db.folders).insertOnConflictUpdate(FoldersCompanion.insert(id:id,name:name as String));
+    // A link may have arrived before its parent folder or subscription.
+    final rows = await db.customSelect('''
+      SELECT DISTINCT l.local_id FROM sync_field_versions v
+      JOIN sync_source_links l ON l.instance=substr(v.entity_id,-32)
+      WHERE v.entity_type='folderSubscription' AND v.entity_id LIKE ? AND l.active=1
+      ''',variables:[Variable<String>(id+':%')]).get();
+    for (final row in rows) {
+      await _reconcileMembership(id,row.read<String>('local_id'));
+    }
+  }
+
+  Future<void> _reconcileMembership(String folder,String localId) async {
+    if (!await isFolderShared(folder)) return;
+    if (await (db.select(db.folders)..where((t)=>t.id.equals(folder))).getSingleOrNull() == null) return;
+    if (await (db.select(db.subscriptions)..where((t)=>t.id.equals(localId))).getSingleOrNull() == null) return;
+    final rows = await db.customSelect('''
+      SELECT v.json FROM sync_field_versions v
+      JOIN sync_source_links l ON l.instance=substr(v.entity_id,-32)
+      WHERE v.entity_type='folderSubscription' AND v.entity_id LIKE ?
+        AND v.field='present' AND l.active=1 AND l.local_id=?
+      ORDER BY v.clock DESC,v.writer DESC,v.sequence DESC LIMIT 1
+      ''',variables:[Variable<String>(folder+':%'),Variable<String>(localId)]).get();
+    if (rows.isEmpty) return;
+    if (rows.single.read<String>('json') == 'true') {
+      await db.into(db.folderSubscriptions).insert(
+        FolderSubscriptionsCompanion.insert(folderId:folder,subscriptionId:localId),
+        mode:InsertMode.insertOrIgnore);
+    } else {
+      await (db.delete(db.folderSubscriptions)..where((t)=>
+        t.folderId.equals(folder) & t.subscriptionId.equals(localId))).go();
+    }
+  }
+
+  Future<void> _reconcileSourceFolders(String localId) async {
+    if (!includesOrganization) return;
+    final rows = await db.customSelect('''
+      SELECT DISTINCT substr(v.entity_id,1,32) AS folder_id
+      FROM sync_field_versions v JOIN sync_source_links l
+      ON l.instance=substr(v.entity_id,-32)
+      WHERE v.entity_type='folderSubscription' AND l.local_id=?
+      ''',variables:[Variable<String>(localId)]).get();
+    for (final row in rows) {
+      await _reconcileMembership(row.read<String>('folder_id'),localId);
+    }
+  }
+
   Future<void> sourceChanged(String localId,Map<String,Object?> fields) async {
     if (suspended) return;
     final instances = await _instances(localId);
@@ -426,6 +599,25 @@ class PublicSyncDomain {
 
   Future<void> materialize(SyncEvent event) async {
     if (!permitted(event)) throw const FormatException('Ineligible remote event');
+    if (event.entityType == 'folder') {
+      await _materializeFolder(event.entityId);
+      return;
+    }
+    if (event.entityType == 'folderSubscription') {
+      final parts = event.entityId.split(':');
+      final link = await db.customSelect(
+        'SELECT local_id FROM sync_source_links WHERE instance=? AND active=1',
+        variables:[Variable<String>(parts[1])]).getSingleOrNull();
+      if (link != null) await _reconcileMembership(parts[0],link.read<String>('local_id'));
+      return;
+    }
+    if (event.entityType == 'setting') {
+      final value = (await journal.values('setting',event.entityId))?['value'];
+      if (_validSetting(event.entityId,value)) {
+        await db.setSetting(event.entityId,value.toString(),emitSync:false);
+      }
+      return;
+    }
     if (event.entityType == 'feedItemState') {
       await _materializeItem(event.entityId);
       await applyItemState(event.entityId);
@@ -453,6 +645,7 @@ class PublicSyncDomain {
           await db.removeSubscription(localId,keepItems:true,emitSync:false);
         } else {
           await _reconcile(localId);
+          await _reconcileSourceFolders(localId);
         }
       }
       return;
@@ -477,6 +670,7 @@ class PublicSyncDomain {
     await db.customStatement('INSERT OR IGNORE INTO sync_source_links VALUES(?,?,1)',
       [event.entityId,localId]);
     await _reconcile(localId);
+    await _reconcileSourceFolders(localId);
     if (includesContent) {
       final pending = await db.customSelect(
         "SELECT DISTINCT entity_id FROM sync_field_versions WHERE entity_type='feedItemSource' AND entity_id LIKE ?",

@@ -500,8 +500,31 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Future<void> _folderAction(Folder folder, String action) async {
     final db = ref.read(databaseProvider);
     final labels = AppLocalizations.of(context)!;
-    if (action == 'rename') {
-      final name = await _askText(labels.rename, folder.name);
+    if (action == 'share') {
+      final confirmed = await showDialog<bool>(
+        context:context,
+        builder:(context)=>AlertDialog(
+          title:Text(labels.syncFolder),
+          content:Text(folder.name+'\n\n'+labels.syncFolderConsent),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(context,false),child:Text(labels.cancel)),
+            FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text(labels.confirm)),
+          ],
+        ),
+      );
+      if (confirmed == true && mounted) {
+        try {
+          await _sync.domain!.authorizeFolder(folder.id);
+          _sync.schedule();
+          if (mounted) _message(labels.syncReady);
+        } catch (_) {
+          if (mounted) _message(labels.syncFolderFailed);
+        }
+      }
+    } else if (action == 'rename') {
+      final shared = await (_sync.domain?.isFolderShared(folder.id) ?? Future.value(false));
+      if (!mounted) return;
+      final name = await _askText(shared ? labels.syncFolderRename : labels.rename, folder.name);
       if (name != null && mounted) await _write(() => db.renameFolder(folder.id, name));
     } else if (action == 'delete') {
       final confirmed = await showDialog<bool>(
@@ -675,7 +698,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(_syncLabel(labels)),
-              Text(_sync.domain?.protocolMode == PublicSyncDomain.legacyMode ? labels.syncLegacyScope : labels.syncScope),
+              Text(_sync.domain?.protocolMode == PublicSyncDomain.legacyMode ? labels.syncLegacyScope :
+                _sync.domain?.protocolMode == PublicSyncDomain.contentMode ? labels.syncScope : labels.syncOrganizationScope),
               Text(labels.syncPlaintextWarning),
               if (!existing) SwitchListTile(
                 title: Text(create ? labels.syncCreate : labels.syncJoin),
@@ -700,7 +724,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     }),
                   ),
               CheckboxListTile(
-                title: Text(labels.syncConsent),
+                title: Text(labels.syncConsent + '\n' + labels.syncOrganizationConsent),
                 value: consent,
                 onChanged: (v) => update(() => consent = v ?? false),
               ),
@@ -1179,6 +1203,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             trailing: PopupMenuButton<String>(
               onSelected: (action) => unawaited(_folderAction(folder, action)),
               itemBuilder: (_) => [
+                if (_sync.domain?.includesOrganization == true)
+                  PopupMenuItem(value:'share',child:Text(labels.syncFolder)),
                 PopupMenuItem(value:'rename',child:Text(labels.rename)),
                 PopupMenuItem(value:'delete',child:Text(labels.remove)),
               ],

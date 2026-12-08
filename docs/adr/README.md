@@ -23,3 +23,5 @@ Accepted denotes confirmed choices; proposed implementation details are not meas
 - [ADR-017: Privacy and secrets](ADR-017.md) — Accepted
 - [ADR-018: Deferred encryption](ADR-018.md) — Accepted
 - [ADR-019: Testing and CI](ADR-019.md) — Accepted
+
+- [ADR-020: Explicit public folder sharing and safe settings](ADR-020.md) — Implementation decision

@@ -88,3 +88,7 @@ Outstanding before full prototype acceptance: full folder/logical-setting sync, 
 ## Local diagnostics and refresh visibility
 
 REF-06/07: bounded local JSON-lines diagnostics accept typed events only, with date, category, elapsed time and numeric failure code. No URL, source identifier, content, exception text or credential is logged. Seven calendar days / 20 MB rotation; copy and clear in settings. Per-source outcome and last success are visible in navigation. Ctrl+F/N/E added. Tests cover rotation and schema redaction. CI pending.
+
+## Public organization synchronization V3
+
+Added explicitly shared folders, deterministic membership presence, deferred parent materialization, terminal folder deletion, and bounded numeric retention/refresh settings. V1/V2 do not acquire V3 rights. Arbitrary templates and private memberships remain local; see ADR-020. Two-installation fixtures cover share, rename, unlink, deletion, safe settings, and old consent. CI pending.

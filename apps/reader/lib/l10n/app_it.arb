@@ -119,5 +119,11 @@
   "refreshRateLimited": "Limite richieste raggiunto",
   "refreshAccessDenied": "Accesso negato",
   "refreshNotFound": "Sorgente non trovata",
-  "refreshTimeout": "Tempo scaduto"
+  "refreshTimeout": "Tempo scaduto",
+  "syncOrganizationScope": "La versione 3 sincronizza anche cartelle approvate esplicitamente e associazioni alle sorgenti RSS pubbliche autorizzate, oltre a conservazione e intervalli di aggiornamento numerici. Nessun template personalizzato o impostazione locale.",
+  "syncOrganizationConsent": "Per i nuovi workspace V3 autorizzo anche i valori numerici di conservazione e aggiornamento. Le cartelle richiedono un consenso separato.",
+  "syncFolder": "Condividi cartella in WebDAV",
+  "syncFolderConsent": "Il nome della cartella e le associazioni alle sorgenti RSS pubbliche autorizzate saranno conservati da remoto. Tutte le associazioni esistenti devono essere autorizzate. I nomi condivisi futuri e le associazioni pubbliche verranno sincronizzati; quelle private restano locali.",
+  "syncFolderFailed": "Cartella non condivisa. Verifica che il workspace supporti le cartelle e che tutti i membri siano autorizzati.",
+  "syncFolderRename": "Rinomina cartella condivisa (nome sincronizzato)"
 }
