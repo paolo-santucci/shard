@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 const maxEvents = 200;
 const maxBatchBytes = 1024 * 1024;
 final _identifier = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
@@ -294,4 +296,64 @@ abstract interface class SyncStorage {
   Future<Uint8List> download(String path);
   Future<void> putIfAbsent(String path, Uint8List bytes);
   Future<RemoteObject?> stat(String path);
+}
+
+
+/// Content-addressed UTF-8 text. The hash covers canonical, uncompressed JSON;
+/// different valid GZIP encodings of the same content have the same identity.
+class SyncBlob {
+  SyncBlob(this.text) {
+    if (canonicalBytes.length > maxExpandedBytes) {
+      throw const FormatException('Blob too large');
+    }
+  }
+
+  static const maxExpandedBytes = 4 * 1024 * 1024;
+  final String text;
+  List<int> get canonicalBytes => utf8.encode(canonicalJson({
+    'schemaVersion':1,'text':text,
+  }));
+  String get hash => sha256.convert(canonicalBytes).toString();
+
+  static String pathFor(String hash) {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+      throw const FormatException('Invalid blob hash');
+    }
+    return 'blobs/' + hash.substring(0,2) + '/' + hash + '.json.gz';
+  }
+
+  Uint8List encode() {
+    final bytes = gzip.encode(canonicalBytes);
+    if (bytes.length > maxBatchBytes) {
+      throw const FormatException('Compressed blob too large');
+    }
+    return Uint8List.fromList(bytes);
+  }
+
+  static Future<SyncBlob> decode(Uint8List bytes,String expectedHash) async {
+    pathFor(expectedHash);
+    if (bytes.length > maxBatchBytes) throw const FormatException('Compressed blob too large');
+    final result = BytesBuilder(copy:false);
+    final input = Stream<List<int>>.fromIterable([
+      for (var offset=0;offset<bytes.length;offset+=4096)
+        bytes.sublist(offset,offset+4096>bytes.length?bytes.length:offset+4096),
+    ]);
+    await for (final part in gzip.decoder.bind(input)) {
+      if (result.length+part.length>maxExpandedBytes) {
+        throw const FormatException('Expanded blob too large');
+      }
+      result.add(part);
+    }
+    final raw = result.takeBytes();
+    if (sha256.convert(raw).toString()!=expectedHash) {
+      throw const FormatException('Blob hash mismatch');
+    }
+    final value = _object(jsonDecode(utf8.decode(raw)));
+    if (value.length!=2 || value['schemaVersion']!=1 || value['text'] is! String) {
+      throw const FormatException('Unsupported blob');
+    }
+    final blob = SyncBlob(value['text'] as String);
+    if (blob.hash!=expectedHash) throw const FormatException('Noncanonical blob');
+    return blob;
+  }
 }

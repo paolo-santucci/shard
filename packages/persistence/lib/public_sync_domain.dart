@@ -46,6 +46,7 @@ class PublicSyncDomain {
   static Future<PublicSyncDomain?> resume(ReaderDatabase db) async {
     if (await db.getSetting('sync_domain') != mode) return null;
     final journal = SyncJournal(db);
+    await journal.initialize();
     final identity = await journal.identity();
     if (identity == null) throw StateError('Missing sync identity');
     final domain = PublicSyncDomain._(db, journal, identity.$1, identity.$2);

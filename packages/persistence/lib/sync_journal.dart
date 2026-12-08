@@ -44,6 +44,10 @@ class SyncJournal {
         PRIMARY KEY(entity_type, entity_id, field)
       )''');
     await db.customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_blobs(
+        hash TEXT PRIMARY KEY, bytes BLOB NOT NULL
+      )''');
+    await db.customStatement('''
       CREATE TABLE IF NOT EXISTS sync_tombstones(
         entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
         PRIMARY KEY(entity_type, entity_id)
@@ -67,6 +71,23 @@ class SyncJournal {
       'INSERT INTO sync_identity VALUES(1,?,?,0,0)', [workspace, writer],
     );
   });
+
+  Future<void> cacheBlob(String hash, Uint8List bytes) async {
+    await SyncBlob.decode(bytes,hash);
+    await db.customStatement('INSERT OR IGNORE INTO sync_blobs VALUES(?,?)',[hash,bytes]);
+  }
+
+  Future<Uint8List?> blobBytes(String hash) async {
+    SyncBlob.pathFor(hash);
+    final row = await db.customSelect('SELECT bytes FROM sync_blobs WHERE hash=?',
+      variables:[Variable<String>(hash)]).getSingleOrNull();
+    return row?.read<Uint8List>('bytes');
+  }
+
+  Future<SyncBlob?> readBlob(String hash) async {
+    final bytes = await blobBytes(hash);
+    return bytes == null ? null : SyncBlob.decode(bytes,hash);
+  }
 
   Future<(String,String)?> identity() async {
     final row = await _identity();

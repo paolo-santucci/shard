@@ -83,4 +83,31 @@ void main() {
     expect(await b.stage(),isNull);
     expect((await exchange(b,'second').run()).downloaded,0);
   });
+  test('referenced blob is published before batch and verified on pull', () async {
+    final a = ReaderDatabase(NativeDatabase.memory());
+    final b = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(a.close);
+    addTearDown(b.close);
+    final ja=SyncJournal(a);
+    final jb=SyncJournal(b);
+    await ja.initialize();
+    await jb.initialize();
+    await ja.attach('fixture','first');
+    await jb.attach('fixture','second');
+    final blob=SyncBlob('Authorized fixture body');
+    await ja.cacheBlob(blob.hash,blob.encode());
+    await ja.append(entityType:'content',entityId:'article:fixture:feed',
+      operation:'patch',payload:{'blobHash':blob.hash},permitted:true,
+      materialize:(_) async {});
+    final remote=MemoryStorage();
+    SyncExchange exchange(SyncJournal j,String writer)=>SyncExchange(
+      journal:j,storage:remote,workspace:'fixture',writer:writer,
+      permitted:(_)=>true,active:()=>true,materialize:(_) async {
+        expect((await j.readBlob(blob.hash))?.text,blob.text);
+      });
+    await exchange(ja,'first').run();
+    expect(remote.files.containsKey(SyncBlob.pathFor(blob.hash)),isTrue);
+    await exchange(jb,'second').run();
+    expect((await jb.readBlob(blob.hash))?.text,blob.text);
+  });
 }

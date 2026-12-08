@@ -27,7 +27,7 @@ CORE_TABLES = {
 }
 SYNC_TABLES = {
     "sync_identity", "sync_events", "sync_checkpoints", "sync_staged_batches",
-    "sync_field_versions", "sync_tombstones", "sync_source_links",
+    "sync_field_versions", "sync_tombstones", "sync_source_links", "sync_blobs",
 }
 SETTINGS = {
     "vault_path", "attachment_folder", "retention_days", "export_open_after",

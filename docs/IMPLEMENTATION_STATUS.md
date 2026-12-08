@@ -67,3 +67,7 @@ Added an explicitly authorized test-workspace domain that records public RSS/Ato
 ## WebDAV test workspace UI
 
 Added explicit create/join flow, HTTPS immutable-write probe, selected-source authorization, foreground lifecycle cancellation, a five-second dirty-event debounce and secure-storage connection settings. The app can now exercise the restricted public RSS state/subscription domain through WebDAV. It is not full content synchronization: no content blobs, social data, folders or shared settings. Source access denial suspends the test workspace because historical remote privacy deletion remains unresolved. Probe artifacts remain in the dedicated test collection. Keyring and actual server behavior require runtime validation; no real user data was transferred during authoring. CI pending for this revision.
+
+## Content-addressed blob exchange
+
+Added bounded canonical JSON/GZIP text blobs, SHA-256 integrity verification, durable local blob staging and upload-before-reference/download-before-apply semantics. Identical canonical blobs can be shared even if GZIP encodings differ. Tests cover roundtrip, hash rejection and exchange. Domain capture of authorized content is still pending. CI pending.

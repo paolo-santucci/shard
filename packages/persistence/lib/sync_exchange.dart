@@ -40,6 +40,51 @@ class SyncExchange {
     if (!active()) throw StateError('Exchange stopped');
   }
 
+  Set<String> _blobs(EventBatch batch) {
+    final result = <String>{};
+    for (final event in batch.events) {
+      if (event.entityType != 'content' || event.operation != 'patch') continue;
+      final hash = event.payload['blobHash'];
+      if (hash is! String) throw const FormatException('Missing content hash');
+      SyncBlob.pathFor(hash);
+      result.add(hash);
+    }
+    return result;
+  }
+
+  Future<void> _pullBlobs(EventBatch batch) async {
+    if (!batch.events.every(permitted)) throw StateError('Ineligible incoming event');
+    for (final hash in _blobs(batch)) {
+      _requireActive();
+      if (await journal.readBlob(hash) != null) continue;
+      final bytes = await storage.download(SyncBlob.pathFor(hash));
+      _requireActive();
+      await journal.cacheBlob(hash,bytes);
+    }
+  }
+
+  Future<void> _pushBlobs(EventBatch batch) async {
+    for (final hash in _blobs(batch)) {
+      _requireActive();
+      final bytes = await journal.blobBytes(hash);
+      if (bytes == null) throw StateError('Missing staged blob');
+      await SyncBlob.decode(bytes,hash);
+      final path = SyncBlob.pathFor(hash);
+      if (await storage.stat(path) != null) {
+        await SyncBlob.decode(await storage.download(path),hash);
+        continue;
+      }
+      try {
+        await storage.putIfAbsent(path,bytes);
+      } catch (_) {
+        // Another writer may have published a different valid GZIP encoding,
+        // or an upload may have succeeded before its response was lost.
+        _requireActive();
+        await SyncBlob.decode(await storage.download(path),hash);
+      }
+    }
+  }
+
   Future<SyncExchangeResult> run({int limit = 100}) async {
     if (_running) throw StateError('Exchange already running');
     if (limit < 1 || limit > 1000) throw ArgumentError.value(limit);
@@ -100,6 +145,8 @@ class SyncExchange {
           final batch = await EventBatch.decode(bytes,
             expectedWorkspace: workspace, expectedPath: range.$3);
           _requireActive();
+          await _pullBlobs(batch);
+          _requireActive();
           await journal.apply(batch, permitted: permitted, materialize: materialize);
           cursor = await journal.checkpoint(remoteWriter);
           downloaded++;
@@ -116,6 +163,9 @@ class SyncExchange {
           throw StateError('Outgoing batch is no longer authorized');
         }
         _requireActive();
+        await _pushBlobs(batch);
+        _requireActive();
+        if (!batch.events.every(permitted)) throw StateError('Outgoing batch revoked');
         await storage.putIfAbsent(staged.path, Uint8List.fromList(staged.bytes));
         await journal.acknowledge(staged);
         uploaded++;
