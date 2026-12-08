@@ -152,5 +152,9 @@
   "toggleNavigation": "Mostra o nascondi navigazione",
   "fullDetail": "Dettaglio a schermo intero",
   "stories": "Storie",
-  "storiesUnavailable": "Acquisizione automatica delle storie non disponibile. Apri manualmente un profilo Instagram."
+  "storiesUnavailable": "Acquisizione automatica delle storie non disponibile. Apri manualmente un profilo Instagram.",
+  "hideShorts": "Nascondi Shorts confermati",
+  "showShorts": "Mostra Shorts confermati",
+  "confirmedShort": "Short confermato",
+  "unknownVideoKind": "Classificazione video sconosciuta (può includere Shorts)"
 }

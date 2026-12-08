@@ -63,4 +63,17 @@ void main() {
       DateTime.utc(2026, 12, 3, 1));
     expect(parseRetryAfter('invalid', now), isNull);
   });
+
+  test('only matching explicit YouTube Shorts links classify Shorts', () {
+    FeedPage page(String link) => parseFeed('''
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+<title>Example</title><entry><id>yt:video:abcdefghijk</id>
+<yt:videoId>abcdefghijk</yt:videoId><title>Video</title>
+<link rel="alternate" href="$link"/></entry></feed>''',
+      Uri.parse('https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012'),now);
+    expect(page('https://www.youtube.com/shorts/abcdefghijk').items.single.kind,ContentKind.shortVideo);
+    expect(page('https://www.youtube.com/watch?v=abcdefghijk').items.single.kind,ContentKind.video);
+    expect(page('https://example.test/shorts/abcdefghijk').items.single.kind,ContentKind.video);
+    expect(page('https://www.youtube.com/shorts/zyxwvutsrqp').items.single.kind,ContentKind.video);
+  });
 }

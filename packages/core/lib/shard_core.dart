@@ -5,7 +5,7 @@ import 'package:crypto/crypto.dart';
 
 enum SourceType { rss, atom, youtube, instagram }
 
-enum ContentKind { article, video, image, carousel, reel, story }
+enum ContentKind { article, video, shortVideo, image, carousel, reel, story }
 
 enum FailureType {
   networkUnavailable,

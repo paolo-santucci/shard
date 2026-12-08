@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -135,6 +136,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   final _listFocus = FocusNode();
   final _listScroll = ScrollController();
   final _feedOrder = FeedOrder();
+  Set<String> _hiddenShorts = {};
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   HomeView _home = HomeView.all;
   ListMode _listMode = ListMode.automatic;
@@ -196,6 +198,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Future<void> _loadViewPreferences() async {
     final db = ref.read(databaseProvider);
     final home = enumPreference(HomeView.values,await db.getSetting('home_view'),HomeView.all);
+    final rawShorts = await db.getSetting('hide_shorts');
+    Set<String> hiddenShorts = {};
+    if(rawShorts!=null) {
+      try {
+        final decoded=jsonDecode(rawShorts);
+        if(decoded is List) hiddenShorts=decoded.whereType<String>().toSet();
+      } on FormatException { /* use safe default */ }
+    }
     final mode = enumPreference(ListMode.values,await db.getSetting('list_mode'),ListMode.automatic);
     final theme = enumPreference(ThemeMode.values,await db.getSetting('theme_mode'),ThemeMode.system);
     if (!mounted) return;
@@ -203,6 +213,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     setState(() {
       _home = home;
       _listMode = mode;
+      _hiddenShorts = hiddenShorts;
       _filter = home == HomeView.unread ? FeedFilter.unread : home == HomeView.saved ? FeedFilter.saved : FeedFilter.all;
       _sourceType = {HomeView.rss,HomeView.youtube,HomeView.instagram}.contains(home) ? home.name : null;
     });
@@ -514,7 +525,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final url = webUri(entry.url);
     if (url == null || !mounted || !_active) return;
     final db = ref.read(databaseProvider);
-    final isVideo = entry.kind == 'video' && entry.id.startsWith('youtube:');
+    final isVideo = {'video','shortVideo'}.contains(entry.kind) && entry.id.startsWith('youtube:');
     final videoId = isVideo ? entry.id.substring('youtube:'.length) : null;
     final position = isVideo
         ? int.tryParse(await db.getSetting('playback:' + entry.id) ?? '') ?? 0
@@ -611,6 +622,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     switch (action) {
       case 'sync':
         await _authorizeSource(source);
+      case 'shorts':
+        final updated = {..._hiddenShorts};
+        if(!updated.remove(source.id)) updated.add(source.id);
+        await _write(() async {
+          await db.setSetting('hide_shorts',jsonEncode(updated.toList()..sort()));
+          if(mounted) setState((){_hiddenShorts=updated;_acceptNew=true;});
+        });
       case 'openProfile':
         await _openExternal(source.url);
       case 'refresh':
@@ -1175,7 +1193,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final article = await db.getArticle(entry.id);
       if (!mounted) return;
       final url = webUri(entry.url);
-      final source = entry.kind == 'video' ? ExportSource.youtube : ExportSource.rss;
+      final source = {'video','shortVideo'}.contains(entry.kind) ? ExportSource.youtube : ExportSource.rss;
       final fallback = formatFeedContent(entry.feedContent,
         url ?? Uri.parse('https://invalid.invalid/')).markdown;
       final memberships = await db.watchMemberships().first;
@@ -1346,6 +1364,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       if (visibleItems != null && !visibleItems.contains(entry.id)) return false;
       if (_sourceId != null && !sourceEntries.contains(entry.id)) return false;
       final state = byId[entry.id];
+      if(entry.kind=='shortVideo' && _filter!=FeedFilter.saved) {
+        final sources=memberships.where((m)=>m.itemId==entry.id &&
+          (_sourceId==null || m.subscriptionId==_sourceId) &&
+          (visibleSources==null || visibleSources.contains(m.subscriptionId))).map((m)=>m.subscriptionId).toSet();
+        if(sources.isNotEmpty && sources.every(_hiddenShorts.contains)) return false;
+      }
       return switch (_filter) {
         FeedFilter.all => true,
         FeedFilter.unread => state?.isRead != true,
@@ -1423,6 +1447,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               itemBuilder: (_) => [
                 if (_sync.available && PublicSyncDomain.eligibleSource(source))
                   PopupMenuItem(value:'sync',child:Text(labels.syncAuthorize)),
+                if (source.sourceType == 'youtube')
+                  PopupMenuItem(value:'shorts',child:Text(_hiddenShorts.contains(source.id)?labels.showShorts:labels.hideShorts)),
                 if (source.sourceType == 'instagram')
                   PopupMenuItem(value:'openProfile',child:Text(labels.instagramOpen))
                 else
@@ -1511,7 +1537,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           final tile=ListTile(
             key:ValueKey(entry.id),
             selected: entry.id == _selectedId,
-            leading: Icon(entry.kind == 'video'
+            leading: Icon({'video','shortVideo'}.contains(entry.kind)
                 ? Icons.play_circle_outline
                 : Icons.article_outlined),
             title: Text(entry.title,maxLines:cards?3:2,overflow:TextOverflow.ellipsis,
@@ -1576,7 +1602,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               child: Text(labels.feedContent),
             ),
             if (url != null)
-              TextButton(onPressed: () => _embedded(selectedEntry), child: Text(selectedEntry.kind == 'video' ? labels.playVideo : labels.original)),
+              TextButton(onPressed: () => _embedded(selectedEntry), child: Text({'video','shortVideo'}.contains(selectedEntry.kind) ? labels.playVideo : labels.original)),
             if (url != null)
               TextButton(onPressed: () => _openExternal(url.toString()), child: Text(labels.externalBrowser)),
             TextButton(
@@ -1598,7 +1624,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               key: ValueKey(image.uri), uri: image.uri, alt: image.alt ?? '',
             ),
           ),
-          if (selectedEntry.kind == 'video')
+          if ({'video','shortVideo'}.contains(selectedEntry.kind))
+            Text(selectedEntry.kind=='shortVideo'?labels.confirmedShort:labels.unknownVideoKind),
+          if ({'video','shortVideo'}.contains(selectedEntry.kind))
             TextButton(onPressed: () => _message(labels.transcriptUnavailable), child: Text(labels.transcript)),
           if (selectedEntry.url != null) SelectableText(selectedEntry.url!),
         ],

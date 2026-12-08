@@ -57,7 +57,7 @@ Version 1.0.0 | 2026-12-03 | Fedora Linux first | Project name TBD
 
 | ID | Requirement |
 |---|---|
-| YT-01 | Public channel Atom feed (`https://www.youtube.com/xml/feeds/videos.xml?channel_id=CHANNEL_ID`); local subscription, no actual YouTube subscription. Prefer no Google login or Data API key for feed access. Channel handle resolution to be validated. |
+| YT-01 | Public channel Atom feed (`https://www.youtube.com/feeds/videos.xml?channel_id=CHANNEL_ID`); local subscription, no actual YouTube subscription. Prefer no Google login or Data API key for feed access. Channel handle resolution to be validated. |
 | YT-02 | Standard videos and Shorts; per-subscription Shorts filter, explicit unknown classification if evidence insufficient. Live/premiere support deferred; do not assume Atom reliably identifies them. |
 | YT-03 | Official IFrame Player API in embedded WebView; play, pause, seek, speed, fullscreen. Do not extract raw YouTube streams or alter provider controls/ads. If unavailable, open original externally. |
 | YT-04 | Transcript acquisition only by explicit user action, original language only; no automatic translation. Evaluate youtube_explode_dart in isolated spike subject to terms and authorization. Official captions API is not a general third-party transcript service. |

@@ -108,3 +108,7 @@ Added a disk-backed 100,000-item SQLite fixture and CI benchmark recording initi
 ## HTTPS contract and dependency evidence
 
 Added a real loopback TLS WebDAV contract test with an ephemeral OpenSSL certificate trusted only in the fixture, exercising PROPFIND, MKCOL, GET/HEAD, conditional PUT, idempotent retries, conflicting bytes and redirect refusal. No external account or TLS bypass. This does not certify third-party WebDAV products. CI now exports resolved Dart license files/checksums and Fedora RPM license declarations for review; this is evidence, not an AGPL compatibility or redistribution verdict. CI pending.
+
+## YouTube classification and filters
+
+YT-02: explicit matching HTTPS Shorts permalinks in public Atom entries establish confirmed Shorts; ordinary watch URLs remain unknown and are never classified from duration. Confirmed classification survives a subsequent ambiguous refresh. Each YouTube source offers a persistent local hide/show filter; saved content remains accessible and unknown videos are retained. The official embed and export paths accept both kinds. Live 20-channel evidence and general handle resolution remain open.

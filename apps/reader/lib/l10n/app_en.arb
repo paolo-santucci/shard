@@ -152,5 +152,9 @@
   "toggleNavigation": "Toggle navigation",
   "fullDetail": "Full-screen detail",
   "stories": "Stories",
-  "storiesUnavailable": "Automatic story retrieval is unavailable. Open an Instagram profile manually."
+  "storiesUnavailable": "Automatic story retrieval is unavailable. Open an Instagram profile manually.",
+  "hideShorts": "Hide confirmed Shorts",
+  "showShorts": "Show confirmed Shorts",
+  "confirmedShort": "Confirmed Short",
+  "unknownVideoKind": "Video classification unknown (may include Shorts)"
 }

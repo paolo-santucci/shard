@@ -124,15 +124,21 @@ FeedPage parseFeed(String xml, Uri feedUrl, DateTime now) {
         _text(node, 'description') ??
         _text(node, 'summary') ??
         '';
+    // Only an explicit provider Shorts permalink proves this classification.
+    // A watch URL or short duration is not evidence of a standard video.
+    final short = videoId != null && link != null &&
+        link.scheme == 'https' && {'www.youtube.com','youtube.com'}.contains(link.host) &&
+        link.pathSegments.length == 2 && link.pathSegments.first == 'shorts' &&
+        link.pathSegments.last == videoId;
     final authorNode = _child(node, 'author');
     items[id] = FeedItem(
       id: id,
       externalId: external,
       title: plainFeedText(_text(node, 'title') ?? external),
-      kind: youtube ? ContentKind.video : ContentKind.article,
+      kind: youtube ? (short ? ContentKind.shortVideo : ContentKind.video) : ContentKind.article,
       url: videoId == null
           ? link
-          : Uri.https('www.youtube.com', '/watch', {'v': videoId}),
+          : short ? Uri.https('www.youtube.com','/shorts/'+videoId) : Uri.https('www.youtube.com', '/watch', {'v': videoId}),
       publishedAt: _date(
         _text(node, 'published') ??
             _text(node, 'pubDate') ??
