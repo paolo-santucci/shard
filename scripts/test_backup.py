@@ -23,6 +23,12 @@ class BackupTest(unittest.TestCase):
                     continue
                 if table == "local_settings":
                     con.execute("CREATE TABLE local_settings(key TEXT PRIMARY KEY,value TEXT)")
+                elif table == "subscriptions":
+                    con.execute("CREATE TABLE subscriptions(id TEXT PRIMARY KEY,url TEXT UNIQUE,name TEXT,source_type TEXT,enabled INTEGER,retention_days INTEGER)")
+                elif table == "folders":
+                    con.execute("CREATE TABLE folders(id TEXT PRIMARY KEY,name TEXT)")
+                elif table == "folder_subscriptions":
+                    con.execute("CREATE TABLE folder_subscriptions(folder_id TEXT,subscription_id TEXT,PRIMARY KEY(folder_id,subscription_id))")
                 else:
                     con.execute("CREATE TABLE " + table + "(id TEXT PRIMARY KEY)")
             con.execute("CREATE VIRTUAL TABLE item_search USING fts5(body)")
@@ -76,6 +82,29 @@ class BackupTest(unittest.TestCase):
                 target.writestr(name, data)
         with self.assertRaises(ValueError):
             backup.restore(self.db, bad, self.root / "previous.zip")
+
+
+    def test_import_idempotent_and_rejects_dangling_membership(self):
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            con.execute("DROP TABLE sync_identity")
+            con.commit()
+        data = {"formatVersion": 1,
+                "subscriptions": [{"id": "old", "url": "https://example.test/rss",
+                                   "name": "Example", "sourceType": "rss",
+                                   "enabled": True, "retentionDays": None}],
+                "folders": [{"id": "f", "name": "News"}],
+                "memberships": [{"folderId": "f", "subscriptionId": "old"}]}
+        path = self.root / "sources.json"
+        path.write_text(json.dumps(data))
+        backup.import_subscriptions(self.db, path)
+        backup.import_subscriptions(self.db, path)
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM subscriptions").fetchone(), (1,))
+            self.assertEqual(con.execute("SELECT count(*) FROM folder_subscriptions").fetchone(), (1,))
+        data["memberships"][0]["folderId"] = "missing"
+        path.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            backup.import_subscriptions(self.db, path)
 
 
 if __name__ == "__main__":

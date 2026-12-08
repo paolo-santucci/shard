@@ -247,6 +247,96 @@ def subscriptions(db, output):
         publish(staged, output)
 
 
+def import_subscriptions(db, source):
+    """Import a validated v1 public-subscription list into an offline DB.
+    Existing subscriptions are not overwritten and sync workspaces are refused.
+    """
+    if source.stat().st_size > MAX_JSON:
+        raise ValueError("Subscription list exceeds limit")
+    data = json.loads(source.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or set(data) != {
+        "formatVersion", "subscriptions", "folders", "memberships"
+    } or data["formatVersion"] != 1:
+        raise ValueError("Unsupported subscription list")
+    for key in ("subscriptions", "folders", "memberships"):
+        if not isinstance(data[key], list) or len(data[key]) > 10000:
+            raise ValueError("Invalid collection")
+    def string(value, limit):
+        return isinstance(value, str) and 0 < len(value) <= limit and not any(
+            ord(ch) < 32 for ch in value
+        )
+    ids, urls, folders, links = {}, set(), {}, set()
+    for item in data["subscriptions"]:
+        if not isinstance(item, dict) or set(item) != {
+            "id", "url", "name", "sourceType", "enabled", "retentionDays"
+        }:
+            raise ValueError("Invalid subscription")
+        old, url, name = item["id"], item["url"], item["name"]
+        if not all((string(old, 4096), string(url, 2048), string(name, 1024))):
+            raise ValueError("Invalid subscription values")
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"https", "http"} or not parsed.hostname or (
+            parsed.username is not None or parsed.password is not None or parsed.fragment
+        ):
+            raise ValueError("Invalid public URL")
+        if item["sourceType"] not in ("rss", "atom", "youtube") or type(item["enabled"]) is not bool:
+            raise ValueError("Invalid source type")
+        days = item["retentionDays"]
+        if days is not None and (type(days) is not int or not 0 <= days <= 36500):
+            raise ValueError("Invalid retention")
+        if old in ids or url in urls:
+            raise ValueError("Duplicate subscription")
+        ids[old] = item
+        urls.add(url)
+    for folder in data["folders"]:
+        if not isinstance(folder, dict) or set(folder) != {"id", "name"} or not (
+            string(folder["id"], 4096) and string(folder["name"], 1024)
+        ) or folder["id"] in folders:
+            raise ValueError("Invalid folder")
+        folders[folder["id"]] = folder["name"]
+    for link in data["memberships"]:
+        if not isinstance(link, dict) or set(link) != {"folderId", "subscriptionId"}:
+            raise ValueError("Invalid membership")
+        f, s = link["folderId"], link["subscriptionId"]
+        if not isinstance(f, str) or not isinstance(s, str) or f not in folders or s not in ids:
+            raise ValueError("Dangling membership")
+        links.add((f, s))
+    with contextlib.closing(connect(db)) as con:
+        check_db(con)
+        if con.execute("SELECT 1 FROM sqlite_schema WHERE name='sync_identity'").fetchone():
+            raise ValueError("Import is only available to disconnected installations")
+        con.execute("PRAGMA foreign_keys=ON")
+        with con:
+            mapping = {}
+            for old, item in ids.items():
+                url = item["url"]
+                row = con.execute("SELECT id FROM subscriptions WHERE url=?", (url,)).fetchone()
+                if row:
+                    mapping[old] = row[0]
+                    continue
+                con.execute(
+                    "INSERT INTO subscriptions(id,url,name,source_type,enabled,retention_days) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (url, url, item["name"], item["sourceType"], item["enabled"], item["retentionDays"])
+                )
+                mapping[old] = url
+            folder_mapping = {}
+            for old, name in folders.items():
+                row = con.execute("SELECT id FROM folders WHERE name=? ORDER BY id LIMIT 1", (name,)).fetchone()
+                if row:
+                    folder_mapping[old] = row[0]
+                else:
+                    new = os.urandom(16).hex()
+                    con.execute("INSERT INTO folders(id,name) VALUES(?,?)", (new, name))
+                    folder_mapping[old] = new
+            for folder, subscription in links:
+                con.execute(
+                    "INSERT OR IGNORE INTO folder_subscriptions(folder_id,subscription_id) VALUES(?,?)",
+                    (folder_mapping[folder], mapping[subscription])
+                )
+        check_db(con)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, type=Path, help="Initialized Shard database")
@@ -254,6 +344,8 @@ def main():
     for command in ("backup", "subscriptions"):
         p = sub.add_parser(command)
         p.add_argument("output", type=Path)
+    p = sub.add_parser("import-subscriptions")
+    p.add_argument("source", type=Path)
     p = sub.add_parser("restore")
     p.add_argument("backup", type=Path)
     p.add_argument("--previous", required=True, type=Path,
@@ -266,6 +358,8 @@ def main():
                 snapshot(args.db, args.output)
             elif args.command == "subscriptions":
                 subscriptions(args.db, args.output)
+            elif args.command == "import-subscriptions":
+                import_subscriptions(args.db, args.source)
             else:
                 restore(args.db, args.backup, args.previous)
     except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile) as exc:
