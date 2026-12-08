@@ -170,3 +170,9 @@ Corrected the Media RSS fixture to assert decoded HTML image URLs rather than se
 ## Article reading controls
 
 RSS-04: local persisted text scale and reading column width, approximate reading time (220 whitespace-delimited words/min), and literal case-insensitive in-article search with selectable highlighted excerpts. Search is over the current sanitized plain-text representation; it does not yet scroll the rich Markdown body to each match. These device preferences remain local and are included in backup. New search fixture; CI pending.
+
+## Deterministic export golden coverage and title safety
+
+M6-01 / EXP-03: add exact full-note golden fixtures for RSS, YouTube and Instagram template rendering (synthetic data only), covering Markdown structure, JSON-compatible YAML properties, stable ordering, tag deduplication and the optional personal-notes section. Normalize provider title whitespace/control characters for the Markdown heading while retaining the original title in JSON-escaped YAML. A regression fixture prevents multiline provider titles from creating new Markdown blocks. This does not enable Instagram acquisition, add transcripts, or complete all EXP acceptance requirements. Fedora CI for the preceding HEAD 19b29d1 passed (run 48173047313); the new tests have not been executed locally because Dart/Flutter are unavailable. New CI pending.
+
+See DEVELOPMENT.md for the initial comparable measurement.

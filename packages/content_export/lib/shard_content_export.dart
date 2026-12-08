@@ -107,7 +107,9 @@ String renderNote(ExportDocument doc, {
   ).join('\n') + '\n---';
   final substitutions = {
     'frontmatter': yaml,
-    'title': escapeMarkdown(doc.title),
+    // A provider title is data, never a new Markdown block. Preserve the
+    // original value in JSON-escaped YAML, but keep the heading on one line.
+    'title': escapeMarkdown(doc.title.replaceAll(RegExp(r'[\s\x00-\x1f\x7f]+'), ' ').trim()),
     'content': contentOverride ?? doc.markdown,
     'notes': personalNotes ? '## Personal notes\n' : '',
   };
