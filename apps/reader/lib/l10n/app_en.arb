@@ -65,5 +65,11 @@
   "keepItems": "Keep items",
   "removeItems": "Remove unprotected items",
   "copyAuthorizedImages": "Copy cached images I have permission to export",
-  "attachmentFolder": "Vault-relative attachments folder"
+  "attachmentFolder": "Vault-relative attachments folder",
+  "templates": "Export templates",
+  "templateHelp": "Use frontmatter, title, content and notes variables with double braces. Frontmatter and content are required.",
+  "invalidTemplate": "Invalid template. Nothing was saved.",
+  "@templateHelp": {
+    "description": "Template help; literal braces"
+  }
 }

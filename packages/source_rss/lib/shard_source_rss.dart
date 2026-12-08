@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:html/parser.dart' as html;
@@ -97,7 +99,7 @@ FeedPage parseFeed(String xml, Uri feedUrl, DateTime now) {
   }
   final container = rdf ? root : channel;
   final youtube = feedUrl.host == 'www.youtube.com' &&
-      feedUrl.path == '/xml/feeds/videos.xml';
+      (feedUrl.path == '/feeds/videos.xml' || feedUrl.path == '/xml/feeds/videos.xml');
   final type = youtube
       ? SourceType.youtube
       : atom
@@ -160,7 +162,7 @@ Uri? youtubeChannelFeed(String input) {
       ? uri.pathSegments.last
       : input.trim();
   if (!RegExp(r'^UC[A-Za-z0-9_-]{22}$').hasMatch(id)) return null;
-  return Uri.https('www.youtube.com', '/xml/feeds/videos.xml', {'channel_id': id});
+  return Uri.https('www.youtube.com', '/feeds/videos.xml', {'channel_id': id});
 }
 
 final class FeedFetch {
@@ -210,6 +212,34 @@ final class PublicFeedClient {
     String? etag,
     String? lastModified,
     bool discover = false,
+  }) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await _fetchConditionalOnce(uri, token, etag: etag,
+            lastModified: lastModified, discover: discover);
+      } on SourceFailure catch (failure) {
+        final retryable = failure.type == FailureType.timeout ||
+            failure.type == FailureType.transientServerError ||
+            failure.type == FailureType.networkUnavailable;
+        if (!retryable || failure.retryAfter != null || attempt >= 2 ||
+            token.isCancelled) rethrow;
+        final delay = Duration(milliseconds: 2000 * (1 << attempt) +
+            Random().nextInt(500));
+        await Future.any<void>([
+          Future<void>.delayed(delay),
+          token.whenCancel.then<void>((_) {}),
+        ]);
+        if (token.isCancelled) {
+          throw const SourceFailure(FailureType.cancelled);
+        }
+      }
+    }
+  }
+
+  Future<FeedFetch> _fetchConditionalOnce(Uri uri, CancelToken token, {
+    String? etag,
+    String? lastModified,
+    required bool discover,
   }) async {
     final conditional = <String, String>{
       if (etag != null) 'If-None-Match': etag,
@@ -321,11 +351,22 @@ final class PublicFeedClient {
       }
       if (status != 200 || body == null) {
         if (body != null) await body.stream.listen((_) {}).cancel();
-        if (status == 429) throw const SourceFailure(FailureType.rateLimited);
+        if (status == 429) {
+          throw SourceFailure(FailureType.rateLimited,
+            retryAfter: parseRetryAfter(result.headers.value('retry-after'), DateTime.now()) ??
+                DateTime.now().toUtc().add(const Duration(minutes: 15)));
+        }
+        if (status == 404 || status == 410) {
+          throw const SourceFailure(FailureType.resourceNotFound);
+        }
+        if (status >= 500 && status <= 599) {
+          throw SourceFailure(FailureType.transientServerError,
+            retryAfter: parseRetryAfter(result.headers.value('retry-after'), DateTime.now()));
+        }
         if (status == 401 || status == 403) {
           throw const SourceFailure(FailureType.accessDenied);
         }
-        throw const SourceFailure(FailureType.networkUnavailable);
+        throw const SourceFailure(FailureType.unsupportedContent);
       }
       final bytes = <int>[];
       await for (final chunk in body.stream.timeout(const Duration(seconds: 15))) {
@@ -342,4 +383,20 @@ final class PublicFeedClient {
   }
 
   void close() => _dio.close(force: true);
+}
+
+/// HTTP Retry-After accepts delta-seconds or an HTTP-date. Never shorten a
+/// valid server-provided cooldown; malformed values use caller policy.
+DateTime? parseRetryAfter(String? value, DateTime now) {
+  if (value == null) return null;
+  final seconds = int.tryParse(value.trim());
+  if (seconds != null && seconds >= 0 && seconds <= 315360000) {
+    return now.toUtc().add(Duration(seconds: seconds));
+  }
+  try {
+    final date = HttpDate.parse(value).toUtc();
+    return date.isAfter(now) ? date : now.toUtc();
+  } on FormatException {
+    return null;
+  }
 }

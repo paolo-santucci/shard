@@ -65,5 +65,11 @@
   "keepItems": "Conserva contenuti",
   "removeItems": "Rimuovi contenuti non protetti",
   "copyAuthorizedImages": "Copia le immagini in cache che sono autorizzato a esportare",
-  "attachmentFolder": "Cartella allegati relativa al vault"
+  "attachmentFolder": "Cartella allegati relativa al vault",
+  "templates": "Template di esportazione",
+  "templateHelp": "Usa le variabili frontmatter, title, content e notes tra doppie parentesi graffe. Frontmatter e contenuto sono obbligatori.",
+  "invalidTemplate": "Template non valido. Nessun template salvato.",
+  "@templateHelp": {
+    "description": "Template help; literal braces"
+  }
 }

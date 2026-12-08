@@ -6,7 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:shard_core/shard_core.dart' show webUri;
+import 'package:shard_core/shard_core.dart' show webUri, SourceFailure, FailureType;
 import 'package:shard_persistence/shard_persistence.dart';
 import 'package:shard_content_processing/shard_content_processing.dart' show extractArticle, formatFeedContent;
 import 'package:shard_content_export/shard_content_export.dart';
@@ -232,6 +232,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           } else if (subscription != null) {
             await db.markRefreshed(subscription.id);
           }
+        } on SourceFailure catch (failure) {
+          if (subscription != null && !token.isCancelled) {
+            final until = failure.retryAfter ??
+                (failure.type == FailureType.accessDenied ||
+                 failure.type == FailureType.resourceNotFound
+                    ? now.add(const Duration(hours: 1)) : null);
+            if (until != null) await db.blockSource(subscription.id, until);
+          }
+          if (!token.isCancelled) _message(labels.refreshFailed);
         } catch (_) {
           if (!token.isCancelled) _message(labels.refreshFailed);
         }
@@ -432,6 +441,47 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
+  Future<void> _templates() async {
+    final labels = AppLocalizations.of(context)!;
+    final db = ref.read(databaseProvider);
+    final templates = <ExportSource, String>{};
+    for (final source in ExportSource.values) {
+      templates[source] = await db.getSetting('template:' + source.name) ?? defaultTemplate;
+    }
+    if (!mounted) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(labels.templates),
+        content: SizedBox(width: 600, child: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(labels.templateHelp),
+            for (final source in ExportSource.values)
+              TextFormField(initialValue: templates[source], minLines: 5, maxLines: 12,
+                decoration: InputDecoration(labelText: source.name),
+                onChanged: (v) => templates[source] = v),
+          ],
+        ))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.confirm)),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    try {
+      for (final template in templates.values) {
+        validateTemplate(template);
+      }
+      for (final entry in templates.entries) {
+        await db.setSetting('template:' + entry.key.name, entry.value);
+      }
+    } catch (_) {
+      if (mounted) _message(labels.invalidTemplate);
+    }
+  }
+
   Future<void> _settings() async {
     final labels = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
@@ -446,6 +496,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            TextButton(onPressed: () async { await _templates(); }, child: Text(labels.templates)),
             TextFormField(initialValue: path,
               decoration: InputDecoration(labelText: labels.vaultPath),
               onChanged: (v) => path = v),
@@ -496,12 +547,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final source = entry.kind == 'video' ? ExportSource.youtube : ExportSource.rss;
       final fallback = formatFeedContent(entry.feedContent,
         url ?? Uri.parse('https://invalid.invalid/')).markdown;
-      var tags = '';
-      var includeNotes = false;
+      final memberships = await db.watchMemberships().first;
+      final folderMemberships = await db.watchFolderMemberships().first;
+      final folders = await db.watchFolders().first;
+      final sources = memberships.where((m) => m.itemId == entry.id)
+          .map((m) => m.subscriptionId).toSet();
+      final folderIds = folderMemberships.where((m) => sources.contains(m.subscriptionId))
+          .map((m) => m.folderId).toSet();
+      var tags = folders.where((f) => folderIds.contains(f.id)).map((f) => f.name).join(', ');
+      final template = await db.getSetting('template:' + source.name) ?? defaultTemplate;
+      var includeNotes = (await db.getSetting('notes:' + source.name)) == 'true';
       var includeImages = false;
       final attachmentFolder = await db.getSetting('attachment_folder') ?? 'Attachments';
       if (!mounted) return;
-      var openAfter = false;
+      var openAfter = (await db.getSetting('export_open_after')) == 'true';
+      if (!mounted) return;
       var title = entry.title;
       final accepted = await showDialog<bool>(
         context: context,
@@ -515,7 +575,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 TextFormField(initialValue: title,
                   decoration: InputDecoration(labelText: labels.noteTitle),
                   onChanged: (v) => title = v),
-                TextFormField(decoration: InputDecoration(labelText: labels.tags),
+                TextFormField(initialValue: tags, decoration: InputDecoration(labelText: labels.tags),
                   onChanged: (v) => tags = v),
                 CheckboxListTile(
                   title: Text(labels.copyAuthorizedImages),
@@ -567,7 +627,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final exporter = VaultExporter(Directory(vault));
       ExportResult result;
       try {
-        result = await exporter.write(document, personalNotes: includeNotes,
+        result = await exporter.write(document, personalNotes: includeNotes, template: template,
           attachmentFolder: attachmentFolder, authorizedImages: authorizedImages);
       } on ExistingNote catch (existing) {
         if (!mounted) return;
@@ -590,11 +650,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           return;
         }
         result = await exporter.write(document,
-          personalNotes: includeNotes,
+          personalNotes: includeNotes, template: template,
           attachmentFolder: attachmentFolder, authorizedImages: authorizedImages,
           policy: policy == 'copy' ? ExistingNotePolicy.copy : ExistingNotePolicy.overwrite);
       }
       await db.recordExport(entry.id, result.relativePath, result.sha256);
+      await db.setSetting('notes:' + source.name, includeNotes.toString());
+      await db.setSetting('export_open_after', openAfter.toString());
       if (mounted) _message(labels.exportSuccess);
       if (openAfter) {
         await _openNote(vault + Platform.pathSeparator + result.relativePath);

@@ -34,7 +34,7 @@ void main() {
 <title>Example Channel</title><entry><id>yt:video:abcdefghijk</id>
 <yt:videoId>abcdefghijk</yt:videoId><title>Video</title>
 <published>2026-12-03T10:00:00Z</published></entry></feed>''',
-      Uri.parse('https://www.youtube.com/xml/feeds/videos.xml?channel_id=UC1234567890123456789012'),
+      Uri.parse('https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012'),
       now,
     );
     expect(page.sourceType, SourceType.youtube);
@@ -56,5 +56,11 @@ void main() {
     expect(youtubeChannelFeed('https://www.youtube.com/channel/$id'),
         youtubeChannelFeed(id));
     expect(youtubeChannelFeed('@example'), isNull);
+  });
+  test('Retry-After supports delta and date; invalid values are ignored', () {
+    expect(parseRetryAfter('60', now), now.add(const Duration(seconds: 60)));
+    expect(parseRetryAfter('Thu, 03 Dec 2026 01:00:00 GMT', now),
+      DateTime.utc(2026, 12, 3, 1));
+    expect(parseRetryAfter('invalid', now), isNull);
   });
 }

@@ -58,4 +58,10 @@ void main() {
       authorizedImages: {imageUri: image});
     expect(await Directory(vault.path + '/Attachments').list().length, 1);
   });
+  test('rejects invalid template and keeps source metadata', () {
+    expect(() => validateTemplate('{{content}}'), throwsFormatException);
+    expect(() => validateTemplate('{{frontmatter}}\n{{unknown}}\n{{content}}'),
+      throwsFormatException);
+    validateTemplate(defaultTemplate);
+  });
 }

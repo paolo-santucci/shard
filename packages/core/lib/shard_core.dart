@@ -12,6 +12,8 @@ enum FailureType {
   timeout,
   accessDenied,
   rateLimited,
+  resourceNotFound,
+  transientServerError,
   malformedResponse,
   unsupportedContent,
   cancelled,
@@ -19,9 +21,10 @@ enum FailureType {
 }
 
 final class SourceFailure implements Exception {
-  const SourceFailure(this.type);
+  const SourceFailure(this.type, {this.retryAfter});
 
   final FailureType type;
+  final DateTime? retryAfter;
 
   @override
   String toString() => 'SourceFailure(' + type.name + ')';

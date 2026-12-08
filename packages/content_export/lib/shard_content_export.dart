@@ -67,12 +67,29 @@ String portableName(String text) {
   return name.replaceAll(RegExp(r'[. ]+$'), '');
 }
 
+void validateTemplate(String template) {
+  if (template.length > 65536 || !template.startsWith('{{frontmatter}}') ||
+      !template.contains('{{content}}')) {
+    throw const FormatException('Template must start with frontmatter and include content');
+  }
+  final remainder = template.replaceAllMapped(RegExp(r'\{\{([a-z_]+)\}\}'), (match) {
+    if (!{'frontmatter', 'title', 'content', 'notes'}.contains(match[1])) {
+      throw const FormatException('Unknown template variable');
+    }
+    return '';
+  });
+  if (remainder.contains('{{') || remainder.contains('}}')) {
+    throw const FormatException('Invalid template expression');
+  }
+}
+
 String renderNote(ExportDocument doc, {
   String template = defaultTemplate,
   bool personalNotes = false,
   required DateTime exportedAt,
   String? contentOverride,
 }) {
+  validateTemplate(template);
   final values = <String, Object>{
     'title': doc.title,
     'source': doc.source.name,

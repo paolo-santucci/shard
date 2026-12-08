@@ -47,3 +47,7 @@ The exporter now accepts explicitly authorized cached raster images, publishes c
 Added manifest validation, bounded pull/push, per-writer gap deferral and authorized immutable staged uploads. A two-writer fixture covers independent field convergence and ambiguous upload retry. This is a protocol test path only: the application still does not enroll or synchronize real user data. Domain materialization, source classification, credentials and real-server verification are unresolved gates.
 
 CI run 47923318566 reported every job step successful, including Fedora analysis, tests and Linux release build. That run precedes the image cache and attachment changes; it is not evidence that the latest revision passes.
+
+## December 8 follow-up
+
+Corrected the public YouTube Atom endpoint to /feeds/videos.xml (legacy recognition retained). Added bounded transient GET retry, HTTP Retry-After parsing and persisted source cooldown for server-directed waits, missing resources and access denial. Added editable source-specific templates, validation, thematic tags and persisted note/open preferences. CI pending for this revision. Full refresh scheduling and domain synchronization remain incomplete.
