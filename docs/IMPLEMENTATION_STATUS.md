@@ -160,3 +160,7 @@ RSS-01/RSS-04: namespace-qualified Media RSS descriptions and declared image pre
 ## Optional official YouTube handle lookup
 
 YT-01/SUB-01: an explicit one-shot test lookup calls channels.list forHandle on the official HTTPS endpoint, using an ephemeral caller-provided restricted API key in the x-goog-api-key header; no key/response storage, redirects, scraping, retries or login. Response bounded to 64 KiB, channel ID validated, foreground cancellation and manual ID fallback. ASCII handle subset only. No ordinary feed refresh requires a key. Mock HTTP adapter tests added; actual API registration, terms/privacy compliance and live authorized request remain conditional gates. Official references: https://developers.google.com/youtube/data/reference/rest/v3/channels/list and https://docs.cloud.google.com/docs/authentication/api-keys-use. CI pending.
+
+## Isolated synthetic Instagram renderer preview
+
+IG-03/05/07: in-memory fixture models and an explicitly labelled renderer demo provide photos, mixed carousels, Reel filtering, profile-grouped chronological stories, expiry filtering and manual media navigation. Video controls simulate play/pause only, reset on navigation and never autoplay. No accounts, network, real media, persistence, vault export or sync are involved. Pure Dart and widget fixtures added. This is a mock navigation/renderer scaffold, not validation of actual Instagram playback or authorized acquisition. CI pending.

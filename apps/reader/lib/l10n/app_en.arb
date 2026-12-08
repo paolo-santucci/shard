@@ -171,5 +171,17 @@
   "handleExplanation": "Optional official YouTube Data API lookup for authorized testing. Enter your own restricted API key for this request only; it is not saved. Alternatively enter the channel ID manually. Ordinary Atom feed refresh does not use a key.",
   "handleApiKey": "One-time YouTube API key",
   "manualChannelId": "Enter channel ID (UC…)",
-  "handleFailed": "Handle lookup unavailable. Try the manual channel ID."
+  "handleFailed": "Handle lookup unavailable. Try the manual channel ID.",
+  "mockSocial": "Instagram renderer demo (synthetic)",
+  "mockSocialNotice": "Synthetic fixtures only. No account, connection, persistence, real media playback, export or sync.",
+  "mockHideReels": "Hide simulated Reels",
+  "mockPhoto": "Photo",
+  "mockCarousel": "Carousel",
+  "mockReel": "Reel",
+  "mockExpires": "Fixture expiry (UTC)",
+  "mockPlaceholder": "Synthetic media placeholder",
+  "mockPlay": "Simulate play",
+  "mockPause": "Simulate pause",
+  "mockPrevious": "Previous fixture",
+  "mockNext": "Next fixture"
 }

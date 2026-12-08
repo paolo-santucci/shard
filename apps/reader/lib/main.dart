@@ -29,6 +29,7 @@ import 'diagnostics.dart';
 import 'recovery.dart';
 import 'view_preferences.dart';
 import 'connectivity_hints.dart';
+import 'social_preview.dart';
 import 'package:shard_persistence/public_sync_domain.dart';
 
 final connectivityHintsProvider = Provider<Stream<ConnectivityHint>>((ref) => const Stream.empty());
@@ -1279,6 +1280,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             TextButton(onPressed: _storageSettings, child: Text(labels.storageSettings)),
             TextButton(onPressed: _syncSettings, child: Text(labels.syncSettings)),
             TextButton(onPressed: _diagnosticSettings, child: Text(labels.diagnostics)),
+            TextButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const SocialPreview())),child:Text(labels.mockSocial)),
             TextFormField(initialValue: path,
               decoration: InputDecoration(labelText: labels.vaultPath),
               onChanged: (v) => path = v),
@@ -1629,7 +1631,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       if (entries.hasError) {
         return Center(child: Text(labels.refreshFailed));
       }
-      if (_sourceType=='stories') return Center(child:Text(labels.storiesUnavailable));
+      if (_sourceType=='stories') return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text(labels.storiesUnavailable),
+        TextButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const SocialPreview())),child:Text(labels.mockSocial)),
+      ]));
       if (filtered.isEmpty) return Center(child: Text(_sourceType == 'instagram' || subscriptions.any((s) => s.id == _sourceId && s.sourceType == 'instagram') ? labels.instagramManual : labels.empty));
       return CallbackShortcuts(bindings:{
         const SingleActivator(LogicalKeyboardKey.keyJ):()=>navigate(1),

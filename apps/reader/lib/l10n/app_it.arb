@@ -171,5 +171,17 @@
   "handleExplanation": "Ricerca facoltativa tramite API ufficiale YouTube Data, per test autorizzati. Inserisci una tua chiave API con restrizioni, utilizzata solo per questa richiesta e non salvata. In alternativa inserisci manualmente l'ID del canale. L'aggiornamento Atom non usa chiavi.",
   "handleApiKey": "Chiave API YouTube per una richiesta",
   "manualChannelId": "Inserisci ID canale (UC…)",
-  "handleFailed": "Risoluzione handle non disponibile. Prova con l'ID manuale del canale."
+  "handleFailed": "Risoluzione handle non disponibile. Prova con l'ID manuale del canale.",
+  "mockSocial": "Demo renderer Instagram (simulazione)",
+  "mockSocialNotice": "Solo dati simulati. Nessun account, connessione, persistenza, riproduzione reale, esportazione o sincronizzazione.",
+  "mockHideReels": "Nascondi Reel simulati",
+  "mockPhoto": "Foto",
+  "mockCarousel": "Carosello",
+  "mockReel": "Reel",
+  "mockExpires": "Scadenza simulata (UTC)",
+  "mockPlaceholder": "Segnaposto multimediale simulato",
+  "mockPlay": "Simula riproduzione",
+  "mockPause": "Simula pausa",
+  "mockPrevious": "Elemento precedente",
+  "mockNext": "Elemento successivo"
 }
