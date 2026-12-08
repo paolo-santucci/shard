@@ -29,3 +29,5 @@ Accepted denotes confirmed choices; proposed implementation details are not meas
 - [ADR-021: Portable shared templates](ADR-021.md) — Implementation decision
 
 - [ADR-022: Event-driven connectivity hints](ADR-022.md) — Implementation decision
+
+- [ADR-023: Reversible local canonical projection](ADR-023.md) — Implementation decision

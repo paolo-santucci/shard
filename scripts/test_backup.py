@@ -17,7 +17,7 @@ class BackupTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.db = self.root / "shard.sqlite"
         with contextlib.closing(sqlite3.connect(self.db)) as con:
-            con.execute("PRAGMA user_version=3")
+            con.execute(f"PRAGMA user_version={backup.SCHEMA}")
             for table in backup.CORE_TABLES:
                 if table.startswith("item_search"):
                     continue
@@ -134,6 +134,36 @@ class BackupTest(unittest.TestCase):
         with self.assertRaises(zipfile.BadZipFile):
             backup.prepare_restore(self.db, invalid)
         self.assertFalse((self.root / backup.PENDING).exists())
+
+
+    def test_restore_schema_v3_archive_into_v4(self):
+        old = self.root / "old.sqlite"
+        with contextlib.closing(sqlite3.connect(self.db)) as src:
+            with contextlib.closing(sqlite3.connect(old)) as dest:
+                src.backup(dest)
+                dest.execute("DROP TABLE article_aliases")
+                dest.execute("PRAGMA user_version=3")
+                dest.commit()
+        manifest = backup.json_bytes({"formatVersion": 1, "schemaVersion": 3,
+                                      "application": "Shard"})
+        import hashlib
+        archive = self.root / "v3.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.write(old, "reader.sqlite")
+            z.writestr("manifest.json", manifest)
+            z.writestr("checksums.json", backup.json_bytes({
+                "reader.sqlite": backup.digest(old),
+                "manifest.json": hashlib.sha256(manifest).hexdigest(),
+            }))
+        backup.prepare_restore(self.db, archive)
+        with backup.locked_database(self.db):
+            backup.restore_pending(self.db)
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (4,))
+            self.assertIsNotNone(con.execute(
+                "SELECT name FROM sqlite_schema WHERE name='article_aliases'").fetchone())
+            self.assertEqual(con.execute(
+                "SELECT value FROM local_settings WHERE key='vault_path'").fetchone(), ("original",))
 
 
 if __name__ == "__main__":

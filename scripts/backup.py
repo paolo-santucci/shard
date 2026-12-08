@@ -15,14 +15,14 @@ import tempfile
 from urllib.parse import urlsplit
 import zipfile
 
-SCHEMA = 3
+SCHEMA = 4
 MAX_DB = 2 * 1024**3
 MAX_JSON = 16 * 1024**2
 MEMBERS = {"manifest.json", "reader.sqlite", "checksums.json"}
 CORE_TABLES = {
     "subscriptions", "feed_entries", "feed_entry_sources", "item_states",
     "article_contents", "local_settings", "export_records", "evicted_entries",
-    "folders", "folder_subscriptions", "item_search", "item_search_data",
+    "folders", "folder_subscriptions", "article_aliases", "item_search", "item_search_data",
     "item_search_idx", "item_search_content", "item_search_docsize",
     "item_search_config",
 }
@@ -60,13 +60,14 @@ def connect(path, readonly=False):
     return con
 
 
-def schema(con):
+def schema(con, version=SCHEMA):
+    core = CORE_TABLES if version == SCHEMA else CORE_TABLES - {'article_aliases'}
     rows = con.execute(
         "SELECT type,name,tbl_name,sql FROM sqlite_schema "
         "WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
     ).fetchall()
     for kind, name, table, sql in rows:
-        if kind not in {"table", "index"} or table not in CORE_TABLES | SYNC_TABLES:
+        if kind not in {"table", "index"} or table not in core | SYNC_TABLES:
             raise ValueError("Unknown schema object")
         if kind == "table" and sql and "VIRTUAL TABLE" in sql.upper():
             if name != "item_search" or "USING FTS5(" not in sql.upper():
@@ -74,11 +75,12 @@ def schema(con):
     return [row for row in rows if row[2] not in SYNC_TABLES]
 
 
-def check_db(con):
-    if con.execute("PRAGMA user_version").fetchone()[0] != SCHEMA:
+def check_db(con, version=SCHEMA):
+    if version not in {3, SCHEMA} or con.execute("PRAGMA user_version").fetchone()[0] != version:
         raise ValueError("Unsupported database schema version")
-    result = schema(con)
-    if {r[1] for r in result if r[0] == "table"} != CORE_TABLES:
+    result = schema(con, version)
+    core = CORE_TABLES if version == SCHEMA else CORE_TABLES - {"article_aliases"}
+    if {r[1] for r in result if r[0] == "table"} != core:
         raise ValueError("Incomplete Shard schema")
     if con.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
         raise ValueError("Database integrity check failed")
@@ -174,7 +176,7 @@ def extract_checked(backup, target):
         manifest_bytes = read_small(archive, "manifest.json")
         manifest = json.loads(manifest_bytes)
         checksums = json.loads(read_small(archive, "checksums.json"))
-        if (manifest.get("formatVersion") != 1 or manifest.get("schemaVersion") != SCHEMA
+        if (manifest.get("formatVersion") != 1 or manifest.get("schemaVersion") not in {3, SCHEMA}
                 or manifest.get("application") != "Shard"):
             raise ValueError("Incompatible backup manifest")
         if checksums.get("manifest.json") != hashlib.sha256(manifest_bytes).hexdigest():
@@ -192,6 +194,18 @@ def extract_checked(backup, target):
             os.fsync(dst.fileno())
         if digest(target) != checksums.get("reader.sqlite"):
             raise ValueError("Database checksum mismatch")
+        return manifest["schemaVersion"]
+
+
+def validate_recovered(con, expected, version):
+    """Compare v3 backups against the installed core schema minus the one
+    additive v4 table. Never execute DDL supplied by a backup."""
+    actual = check_db(con, version)
+    comparable = expected if version == SCHEMA else [
+        row for row in expected if row[2] != "article_aliases"
+    ]
+    if actual != comparable:
+        raise ValueError("Backup schema differs from installed schema")
 
 
 def restore(db, backup, previous):
@@ -199,15 +213,22 @@ def restore(db, backup, previous):
         raise ValueError("Recovery path must differ from database")
     with tempfile.TemporaryDirectory(prefix=".shard-restore-", dir=db.parent) as temp:
         target = Path(temp) / "restored.sqlite"
-        extract_checked(backup, target)
+        version = extract_checked(backup, target)
         with contextlib.closing(connect(db)) as current:
             expected = check_db(current)
             result = current.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
             if result and result[0] != 0:
                 raise ValueError("Database is busy")
         with contextlib.closing(connect(target)) as recovered:
-            if check_db(recovered) != expected:
-                raise ValueError("Backup schema differs from installed schema")
+            validate_recovered(recovered, expected, version)
+            if version == 3:
+                # The installed, validated schema is the source of the DDL.
+                ddl = next(row[3] for row in expected
+                           if row[0] == "table" and row[1] == "article_aliases")
+                recovered.execute(ddl)
+                recovered.execute("PRAGMA user_version=4")
+                recovered.commit()
+                validate_recovered(recovered, expected, SCHEMA)
             # Archive retains the original journal for manual recovery. Never
             # activate the restored writer or replay its old sequence numbers.
             for table in sorted(SYNC_TABLES):
@@ -376,12 +397,11 @@ def prepare_restore(db, source):
             dst.flush()
             os.fsync(dst.fileno())
         target = pending / "validation.sqlite"
-        extract_checked(archive, target)
+        version = extract_checked(archive, target)
         with contextlib.closing(connect(db, readonly=True)) as current:
             expected = check_db(current)
         with contextlib.closing(connect(target, readonly=True)) as recovered:
-            if check_db(recovered) != expected:
-                raise ValueError("Backup schema differs from installed schema")
+            validate_recovered(recovered, expected, version)
         target.unlink()
         with open(pending / "ready", "xb") as marker:
             marker.flush()

@@ -27,4 +27,15 @@ void main() {
     expect(content.markdown, contains(r'\[\[private\]\]'));
     expect(content.markdown, contains('[Link](https://example.org/page)'));
   });
+
+  test('conflicting, foreign and body canonical hints are not trusted', () {
+    final body='<article><p>'+('Visible text. '*20)+'</p></article>';
+    for(final markup in [
+      '<head><link rel="canonical" href="/one"><link rel="canonical" href="/two"></head>'+body,
+      '<head><link rel="canonical" href="https://other.example/path"></head>'+body,
+      '<head></head><body><link rel="canonical" href="/other">'+body+'</body>',
+    ]) {
+      expect(extractArticle(markup,uri)?.canonicalUrl,isNull);
+    }
+  });
 }

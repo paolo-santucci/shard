@@ -1553,7 +1553,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     void navigate(int direction) {
       if (displayed.isEmpty) return;
-      final index = displayed.indexWhere((e)=>e.id==_selectedId);
+      final index = displayed.indexWhere((e)=>e.id==selectedEntry?.id);
       final next = (index < 0 ? 0 : index+direction).clamp(0,displayed.length-1);
       final entry = displayed[next];
       unawaited(_open(entry));
@@ -1600,7 +1600,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           final dateLabel=MaterialLocalizations.of(context).formatShortDate(date.toLocal());
           final tile=ListTile(
             key:ValueKey(entry.id),
-            selected: entry.id == _selectedId,
+            selected: entry.id == selectedEntry?.id,
             leading: Icon({'video','shortVideo'}.contains(entry.kind)
                 ? Icons.play_circle_outline
                 : Icons.article_outlined),

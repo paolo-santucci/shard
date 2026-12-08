@@ -1,5 +1,5 @@
 import 'package:drift/native.dart';
-import 'package:shard_core/shard_core.dart' show FeedPage, FeedItem, SourceType, ContentKind;
+import 'package:shard_core/shard_core.dart' show FeedPage, FeedItem, SourceType, ContentKind, stableArticleId;
 import 'package:shard_persistence/shard_persistence.dart';
 import 'package:test/test.dart';
 
@@ -114,5 +114,83 @@ void main() {
     expect((await db.watchFeedWindow(query(source:a.toString(),filter:'unread')).first).rows.map((r)=>r.entry.id),['b','older']);
     expect((await db.watchEntryView('a').first)?.state.isRead,isTrue);
     expect(await db.watchItemMemberships('a').first,hasLength(2));
+  });
+
+  test('verified canonical groups are reversible and preserve wire IDs, source links and state', () async {
+    final db=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final source=Uri.parse('https://example.test/a.rss');
+    final other=Uri.parse('https://example.test/b.rss');
+    final canonical=Uri.parse('https://example.test/article');
+    final alias=Uri.parse('https://example.test/alternate?edition=1');
+    String id(Uri uri)=>stableArticleId(source,'',uri);
+    final a=id(alias);
+    final c=id(canonical);
+    final date=DateTime.utc(2026,1,1);
+    FeedPage page(Uri url,String title)=>FeedPage(title:title,sourceType:SourceType.rss,
+      items:[FeedItem(id:id(url),externalId:title,title:title,kind:ContentKind.article,
+        fetchedAt:date,publishedAt:date,url:url,feedContent:title)]);
+    await db.storePage(source,page(alias,'Alias quasar'));
+    await db.storePage(other,page(canonical,'Canonical'));
+    await db.setSaved(a,true);
+    await db.setRead(c,true);
+    await db.recordExport(a,'RSS/Alias.md','hash');
+    final text='Independent identical extract. '*20;
+    FeedWindowQuery query({String? sourceId,String filter='all',String search=''})=>
+      (sourceId:sourceId,folderId:null,sourceType:null,filter:filter,search:search,
+      hiddenShorts:'[]',limit:100,after:null);
+    await db.storeArticle(a,text,text,canonical);
+    expect((await db.watchFeedWindow(query()).first).rows.length,2);
+    await db.storeArticle(c,text,text,canonical);
+    final grouped=(await db.watchFeedWindow(query()).first).rows.single;
+    expect(grouped.entry.id,c);
+    expect(grouped.state.saved,isTrue);
+    expect(grouped.state.isRead,isFalse);
+    expect(grouped.state.exported,isTrue);
+    expect((await db.watchEntryView(a).first)?.entry.id,c);
+    expect(await db.watchItemMemberships(c).first,hasLength(2));
+    expect((await db.watchFeedWindow(query(sourceId:source.toString(),search:'quasar')).first).rows.single.entry.id,c);
+    expect(await db.watchEntries().first,hasLength(2));
+    expect(await db.applyRetention(DateTime.utc(2026,12,8)),0);
+    await db.markSubscriptionRead(source.toString());
+    expect((await db.watchEntryView(c).first)?.state.isRead,isTrue);
+    await db.setSaved(c,false);
+    // Persisted enrollment disables the projection without deleting records.
+    await db.setSetting('sync_domain','fixture',emitSync:false);
+    expect((await db.watchFeedWindow(query()).first).rows.length,2);
+    expect((await db.watchStates().first).every((s)=>s.isRead && !s.saved),isTrue);
+    expect((await db.select(db.exportRecords).get()).single.itemId,a);
+  });
+
+  test('canonical evidence rejects unequal extracts and foreign origins, rechecks updated content', () async {
+    final db=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final feed=Uri.parse('https://example.test/rss');
+    final canonical=Uri.parse('https://example.test/c');
+    final alias=Uri.parse('https://example.test/a');
+    final foreign=Uri.parse('https://other.test/x');
+    String id(Uri uri)=>stableArticleId(feed,'',uri);
+    final date=DateTime.utc(2026,1,1);
+    await db.storePage(feed,FeedPage(title:'Fixture',sourceType:SourceType.rss,
+      items:[for(final url in [canonical,alias,foreign])
+        FeedItem(id:id(url),externalId:id(url),title:url.path,kind:ContentKind.article,
+          fetchedAt:date,publishedAt:date,url:url)]));
+    final text='Same article. '*20;
+    await db.storeArticle(id(canonical),text,text,canonical);
+    await db.storeArticle(id(alias),text+' different',text+' different',canonical);
+    await db.storeArticle(id(foreign),text,text,canonical);
+    expect(await db.select(db.articleAliases).get(),isEmpty);
+    await db.storeArticle(id(alias),text,text,canonical);
+    expect((await db.select(db.articleAliases).get()).single.aliasId,id(alias));
+    await db.storeArticle(id(canonical),text+' revised',text+' revised',canonical);
+    expect(await db.select(db.articleAliases).get(),isEmpty);
+    // Re-verification supports the opposite acquisition order.
+    await db.storeArticle(id(alias),text+' revised',text+' revised',canonical);
+    expect(await db.select(db.articleAliases).get(),hasLength(1));
+    await db.setRead(id(canonical),true);
+    await db.setRetentionOverride(feed.toString(),90);
+    expect(await db.applyConfiguredRetention(DateTime.utc(2026,12,8),90),2);
+    expect(await db.select(db.articleAliases).get(),isEmpty);
+    expect((await db.watchEntries().first).single.id,id(foreign));
   });
 }

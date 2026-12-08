@@ -50,11 +50,13 @@ ArticleContent? extractArticle(String markup, Uri pageUrl) {
   // A minimum is only an extraction-quality heuristic, not evidence that
   // a publisher has made the entire article available.
   if (plain.length < 120) return null;
-  final link = webUri(
-    doc.querySelector('link[rel=canonical]')?.attributes['href'],
-    base: pageUrl,
-  );
-  final canonical = link != null && link.origin == pageUrl.origin ? link : null;
+  // Ambiguous declarations and links injected into the article body are
+  // not canonical evidence. Only a single same-origin head link is used.
+  final declarations=doc.querySelectorAll('head link[rel=canonical]');
+  final link=declarations.length==1
+      ? webUri(declarations.single.attributes['href'],base:pageUrl) : null;
+  final canonical=link!=null && link.origin==pageUrl.origin
+      ? link.removeFragment() : null;
   return _render(candidate, pageUrl, canonicalUrl: canonical);
 }
 

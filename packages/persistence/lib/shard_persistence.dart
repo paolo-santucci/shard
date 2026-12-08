@@ -6,7 +6,7 @@ import 'package:shard_content_processing/shard_content_processing.dart' show for
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
-import 'package:shard_core/shard_core.dart' show FeedPage;
+import 'package:shard_core/shard_core.dart' show FeedPage, stableArticleId, webUri;
 
 import 'public_sync_domain.dart';
 
@@ -69,6 +69,15 @@ class ArticleContents extends Table {
 
   @override
   Set<Column> get primaryKey => {itemId};
+}
+
+/// Verified local equivalence evidence, not a wire identity rewrite.
+/// Each alias points directly to an independently acquired canonical item.
+class ArticleAliases extends Table {
+  TextColumn get aliasId => text().references(FeedEntries, #id, onDelete: KeyAction.cascade)();
+  TextColumn get canonicalId => text().references(FeedEntries, #id, onDelete: KeyAction.cascade)();
+  @override
+  Set<Column> get primaryKey => {aliasId};
 }
 
 class LocalSettings extends Table {
@@ -137,6 +146,7 @@ class FeedWindow {
   FeedEntrySources,
   ItemStates,
   ArticleContents,
+  ArticleAliases,
   LocalSettings,
   ExportRecords,
   EvictedEntries,
@@ -152,7 +162,7 @@ class ReaderDatabase extends _$ReaderDatabase {
       ReaderDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -181,6 +191,9 @@ class ReaderDatabase extends _$ReaderDatabase {
         await m.addColumn(subscriptions, subscriptions.retentionDays);
         await m.createTable(folders);
         await m.createTable(folderSubscriptions);
+      }
+      if (from < 4) {
+        await m.createTable(articleAliases);
       }
     },
     beforeOpen: (_) async {
@@ -277,17 +290,71 @@ class ReaderDatabase extends _$ReaderDatabase {
       exported:row.read<int>('view_exported')!=0));
   }
 
-  static const _feedProjection = 'SELECT f.*, COALESCE(st.is_read,0) AS view_read, '
-      'COALESCE(st.saved,0) AS view_saved, COALESCE(st.exported,0) AS view_exported '
+  // Original article IDs remain intact. Existing V1-V4 sync workspaces
+  // retain per-item wire semantics, including before the domain is resumed.
+  static const _activeAliases = '''
+    active_aliases AS (
+      SELECT a.alias_id,a.canonical_id FROM article_aliases a
+      JOIN article_contents x ON x.item_id=a.alias_id
+      JOIN article_contents y ON y.item_id=a.canonical_id
+      WHERE x.canonical_url=y.canonical_url
+        AND x.markdown=y.markdown AND x.plain_text=y.plain_text
+        AND NOT EXISTS (SELECT 1 FROM local_settings WHERE key='sync_domain')
+    )
+  ''';
+  static const _aliasIds = 'SELECT alias_id FROM active_aliases WHERE canonical_id=f.id';
+  static const _rootOnly = 'NOT EXISTS (SELECT 1 FROM active_aliases WHERE alias_id=f.id)';
+  static const _viewRead = '''
+    CASE WHEN COALESCE(st.is_read,0)=0 OR EXISTS (
+      SELECT 1 FROM active_aliases a LEFT JOIN item_states ast ON ast.item_id=a.alias_id
+      WHERE a.canonical_id=f.id AND COALESCE(ast.is_read,0)=0
+    ) THEN 0 ELSE 1 END
+  ''';
+  static const _viewSaved = '''
+    CASE WHEN COALESCE(st.saved,0)=1 OR EXISTS (
+      SELECT 1 FROM active_aliases a JOIN item_states ast ON ast.item_id=a.alias_id
+      WHERE a.canonical_id=f.id AND ast.saved=1
+    ) THEN 1 ELSE 0 END
+  ''';
+  static const _viewExported = '''
+    CASE WHEN COALESCE(st.exported,0)=1 OR EXISTS (
+      SELECT 1 FROM active_aliases a JOIN item_states ast ON ast.item_id=a.alias_id
+      WHERE a.canonical_id=f.id AND ast.exported=1
+    ) THEN 1 ELSE 0 END
+  ''';
+  static const _feedProjection = 'SELECT f.*, $_viewRead AS view_read, '
+      '$_viewSaved AS view_saved, $_viewExported AS view_exported '
       'FROM feed_entries f LEFT JOIN item_states st ON st.item_id=f.id ';
+  static const _groupRoot = '''
+    root(id) AS (SELECT COALESCE(
+      (SELECT canonical_id FROM active_aliases WHERE alias_id=?),?
+    ))
+  ''';
+
+  Future<List<String>> _groupIds(String id) async {
+    final rows = await customSelect(
+      'WITH $_activeAliases, $_groupRoot SELECT id FROM root UNION ALL '
+      'SELECT alias_id FROM active_aliases WHERE canonical_id=(SELECT id FROM root)',
+      variables:[Variable<String>(id),Variable<String>(id)],
+    ).get();
+    return rows.map((r)=>r.read<String>('id')).toList();
+  }
 
   Stream<FeedRow?> watchEntryView(String id) => customSelect(
-    _feedProjection + 'WHERE f.id=?',
-    variables:[Variable<String>(id)], readsFrom:{feedEntries,itemStates},
+    'WITH $_activeAliases, $_groupRoot '+_feedProjection+
+    'WHERE f.id=(SELECT id FROM root)',
+    variables:[Variable<String>(id),Variable<String>(id)],
+    readsFrom:{feedEntries,itemStates,articleAliases,articleContents,localSettings},
   ).watchSingleOrNull().map((row)=>row==null?null:_feedRow(row));
 
-  Stream<List<FeedEntrySource>> watchItemMemberships(String id) =>
-      (select(feedEntrySources)..where((t)=>t.itemId.equals(id))).watch();
+  Stream<List<FeedEntrySource>> watchItemMemberships(String id) => customSelect(
+    'WITH $_activeAliases, $_groupRoot '
+    'SELECT DISTINCT (SELECT id FROM root) AS item_id, subscription_id '
+    'FROM feed_entry_sources WHERE item_id=(SELECT id FROM root) OR item_id IN '
+    '(SELECT alias_id FROM active_aliases WHERE canonical_id=(SELECT id FROM root))',
+    variables:[Variable<String>(id),Variable<String>(id)],
+    readsFrom:{feedEntrySources,articleAliases,articleContents,localSettings},
+  ).watch().map((rows)=>rows.map((r)=>feedEntrySources.map(r.data)).toList());
 
   /// Filter before limiting, so a saved or matching item outside the newest
   /// global window is still discoverable. No loading of all states/links into
@@ -302,7 +369,7 @@ class ReaderDatabase extends _$ReaderDatabase {
       throw ArgumentError('Invalid hidden source IDs');
     }
     final scope=<String>[];
-    final conditions=<String>[];
+    final conditions=<String>[_rootOnly];
     final variables=<Variable>[];
     void addScope(String sql,String value) {
       scope.add(sql);
@@ -317,13 +384,13 @@ class ReaderDatabase extends _$ReaderDatabase {
     } else if(query.sourceType!=null) {
       addScope('s.source_type=?',query.sourceType!);
     }
-    final cte='WITH scoped_sources AS (SELECT s.id FROM subscriptions s '+
+    final cte='WITH $_activeAliases, scoped_sources AS (SELECT s.id FROM subscriptions s '+
         (scope.isEmpty?'':'WHERE '+scope.join(' AND '))+') ';
     const inScope='SELECT 1 FROM feed_entry_sources r JOIN scoped_sources sc '
-        'ON sc.id=r.subscription_id WHERE r.item_id=f.id';
+        'ON sc.id=r.subscription_id WHERE (r.item_id=f.id OR r.item_id IN ($_aliasIds))';
     if(scope.isNotEmpty) conditions.add('EXISTS ('+inScope+')');
-    if(query.filter=='saved') conditions.add('COALESCE(st.saved,0)=1');
-    if(query.filter=='unread') conditions.add('COALESCE(st.is_read,0)=0');
+    if(query.filter=='saved') conditions.add('($_viewSaved)=1');
+    if(query.filter=='unread') conditions.add('($_viewRead)=0');
     if(query.filter!='saved' && hidden.isNotEmpty) {
       conditions.add("(f.kind!='shortVideo' OR NOT EXISTS ("+inScope+
         ") OR EXISTS ("+inScope+
@@ -333,7 +400,9 @@ class ReaderDatabase extends _$ReaderDatabase {
     final terms=query.search.trim().split(RegExp(r'\s+')).where((s)=>s.isNotEmpty).take(16);
     final expression=terms.map((s)=>'"'+s.replaceAll('"','""')+'"').join(' AND ');
     if(expression.isNotEmpty) {
-      conditions.add('f.id IN (SELECT item_id FROM item_search WHERE item_search MATCH ?)');
+      conditions.add('f.id IN (SELECT COALESCE(a.canonical_id,item_search.item_id) '
+        'FROM item_search LEFT JOIN active_aliases a ON a.alias_id=item_search.item_id '
+        'WHERE item_search MATCH ?)');
       variables.add(Variable<String>(expression));
     }
     const date='COALESCE(f.published_at,f.fetched_at)';
@@ -348,7 +417,7 @@ class ReaderDatabase extends _$ReaderDatabase {
       (conditions.isEmpty?'':'WHERE '+conditions.join(' AND ')+' ')+
       'ORDER BY '+date+' DESC, f.id ASC LIMIT ?',
       variables:variables,
-      readsFrom:{feedEntries,itemStates,feedEntrySources,subscriptions,folderSubscriptions,articleContents},
+      readsFrom:{feedEntries,itemStates,feedEntrySources,subscriptions,folderSubscriptions,articleContents,articleAliases,localSettings},
     ).watch().map((rows)=>FeedWindow(
       List.unmodifiable(rows.take(query.limit).map(_feedRow)),rows.length>query.limit));
   }
@@ -359,15 +428,19 @@ class ReaderDatabase extends _$ReaderDatabase {
   Stream<List<ItemState>> watchStates() => select(itemStates).watch();
 
   Future<void> setRead(String id, bool value) => transaction(() async {
-    final count = await (update(itemStates)..where((t) => t.itemId.equals(id)))
-        .write(ItemStatesCompanion(isRead: Value(value)));
-    if (count > 0) await publicSync?.recordState(id,{'read':value});
+    for (final member in await _groupIds(id)) {
+      final count = await (update(itemStates)..where((t) => t.itemId.equals(member)))
+          .write(ItemStatesCompanion(isRead: Value(value)));
+      if (count > 0) await publicSync?.recordState(member,{'read':value});
+    }
   });
 
   Future<void> setSaved(String id, bool value) => transaction(() async {
-    final count = await (update(itemStates)..where((t) => t.itemId.equals(id)))
-        .write(ItemStatesCompanion(saved: Value(value)));
-    if (count > 0) await publicSync?.recordState(id,{'saved':value});
+    for (final member in await _groupIds(id)) {
+      final count = await (update(itemStates)..where((t) => t.itemId.equals(member)))
+          .write(ItemStatesCompanion(saved: Value(value)));
+      if (count > 0) await publicSync?.recordState(member,{'saved':value});
+    }
   });
 
   Future<void> markRefreshed(String id) async {
@@ -414,8 +487,11 @@ class ReaderDatabase extends _$ReaderDatabase {
       return;
     }
     await customUpdate(
-      'UPDATE item_states SET is_read = 1 WHERE item_id IN '
-      '(SELECT item_id FROM feed_entry_sources WHERE subscription_id = ?)',
+      'WITH $_activeAliases, roots AS ('
+      'SELECT COALESCE(a.canonical_id,r.item_id) AS id FROM feed_entry_sources r '
+      'LEFT JOIN active_aliases a ON a.alias_id=r.item_id WHERE r.subscription_id=?) '
+      'UPDATE item_states SET is_read=1 WHERE item_id IN (SELECT id FROM roots) '
+      'OR item_id IN (SELECT alias_id FROM active_aliases WHERE canonical_id IN (SELECT id FROM roots))',
       variables: [Variable<String>(id)],
       updates: {itemStates},
     );
@@ -434,12 +510,50 @@ class ReaderDatabase extends _$ReaderDatabase {
             itemId: id,
             markdown: markdown,
             plainText: plainText,
-            canonicalUrl: Value(canonical?.toString()),
+            canonicalUrl: Value(canonical?.removeFragment().toString()),
           ),
         );
+        await _reconcileCanonicalEvidence(id);
         await _indexEntry(id);
         await publicSync?.recordArticle(id,plainText);
       });
+
+  /// Require two separately stored extracts with the same exact HTTPS
+  /// canonical link, an independently acquired self-canonical destination,
+  /// same origin, stable URL-derived identities and identical rendered text.
+  /// Never fetch a canonical candidate or strip arbitrary query parameters.
+  Future<void> _reconcileCanonicalEvidence(String id) async {
+    await (delete(articleAliases)..where((t)=>
+      t.aliasId.equals(id) | t.canonicalId.equals(id))).go();
+    if (publicSync != null || await getSetting('sync_domain') != null) return;
+    final article = await getArticle(id);
+    final canonical = webUri(article?.canonicalUrl);
+    if (canonical==null || canonical.scheme!='https' ||
+        canonical.hasFragment || canonical.hasQuery || article!.plainText.length<120) return;
+    final targetId=stableArticleId(canonical,'',canonical);
+    final target=await (select(feedEntries)..where((t)=>t.id.equals(targetId))).getSingleOrNull();
+    final targetText=await getArticle(targetId);
+    if (target==null || target.kind!='article' || target.url!=canonical.toString() ||
+        targetText==null || targetText.canonicalUrl!=canonical.toString() ||
+        targetText.plainText!=article.plainText || targetText.markdown!=article.markdown) return;
+    final candidates=await (select(articleContents)..where((t)=>
+      t.canonicalUrl.equals(canonical.toString()))).get();
+    for (final candidate in candidates) {
+      if (candidate.itemId==targetId || candidate.plainText!=targetText.plainText ||
+          candidate.markdown!=targetText.markdown) continue;
+      final entry=await (select(feedEntries)..where((t)=>t.id.equals(candidate.itemId))).getSingleOrNull();
+      final url=webUri(entry?.url);
+      if (entry==null || entry.kind!='article' || url==null ||
+          url.origin!=canonical.origin ||
+          stableArticleId(url,'',url)!=candidate.itemId) continue;
+      // Do not form chains if another canonical was established previously.
+      final descendants=await (select(articleAliases)
+        ..where((t)=>t.canonicalId.equals(candidate.itemId))..limit(1)).get();
+      if(descendants.isNotEmpty) continue;
+      await into(articleAliases).insertOnConflictUpdate(ArticleAliasesCompanion.insert(
+        aliasId:candidate.itemId,canonicalId:targetId));
+    }
+  }
 
   Future<void> _createSearchIndex() async {
     await customStatement(
@@ -505,25 +619,38 @@ class ReaderDatabase extends _$ReaderDatabase {
 
   /// Local eviction only. A durable marker prevents ordinary refresh from
   /// rehydrating evicted items. Never remove saved, unread, or vault files.
+  // Use the newest member's age and aggregate read/saved state. This keeps
+  // the complete local group until all its members are eligible.
+  static const _groupAge = '''
+    MAX(COALESCE(f.published_at,f.fetched_at), COALESCE((
+      SELECT MAX(COALESCE(af.published_at,af.fetched_at))
+      FROM active_aliases a JOIN feed_entries af ON af.id=a.alias_id
+      WHERE a.canonical_id=f.id
+    ),COALESCE(f.published_at,f.fetched_at)))
+  ''';
+
+  Future<void> _evictGroup(List<String> members,DateTime now) async {
+    for(final id in members) {
+      await into(evictedEntries).insertOnConflictUpdate(
+        EvictedEntriesCompanion.insert(itemId:id,evictedAt:now.toUtc()));
+      await _removeLocalItem(id);
+    }
+  }
+
   Future<int> applyRetention(DateTime cutoff) => transaction(() async {
     final rows = await customSelect(
-      'SELECT f.id FROM feed_entries f JOIN item_states s ON s.item_id = f.id '
-      'WHERE s.is_read = 1 AND s.saved = 0 '
-      'AND COALESCE(f.published_at, f.fetched_at) < ?',
-      variables: [Variable<DateTime>(cutoff)],
+      'WITH $_activeAliases SELECT f.id FROM feed_entries f '
+      'LEFT JOIN item_states st ON st.item_id=f.id WHERE $_rootOnly '
+      'AND ($_viewRead)=1 AND ($_viewSaved)=0 AND ($_groupAge) < ?',
+      variables:[Variable<DateTime>(cutoff)],
     ).get();
-    for (final row in rows) {
-      final id = row.read<String>('id');
-      await into(evictedEntries).insertOnConflictUpdate(
-        EvictedEntriesCompanion.insert(itemId: id, evictedAt: DateTime.now().toUtc()),
-      );
-      await (delete(articleContents)..where((t) => t.itemId.equals(id))).go();
-      await (delete(feedEntrySources)..where((t) => t.itemId.equals(id))).go();
-      await (delete(itemStates)..where((t) => t.itemId.equals(id))).go();
-      await customStatement('DELETE FROM item_search WHERE item_id = ?', [id]);
-      await (delete(feedEntries)..where((t) => t.id.equals(id))).go();
+    var count=0;
+    for(final row in rows) {
+      final members=await _groupIds(row.read<String>('id'));
+      await _evictGroup(members,DateTime.now());
+      count+=members.length;
     }
-    return rows.length;
+    return count;
   });
 
   Stream<List<Folder>> watchFolders() => select(folders).watch();
@@ -602,6 +729,7 @@ class ReaderDatabase extends _$ReaderDatabase {
       });
 
   Future<void> _removeLocalItem(String id) async {
+    await (delete(articleAliases)..where((t)=>t.aliasId.equals(id) | t.canonicalId.equals(id))).go();
     await (delete(articleContents)..where((t) => t.itemId.equals(id))).go();
     await (delete(feedEntrySources)..where((t) => t.itemId.equals(id))).go();
     await (delete(itemStates)..where((t) => t.itemId.equals(id))).go();
@@ -617,17 +745,19 @@ class ReaderDatabase extends _$ReaderDatabase {
           throw const FormatException('Invalid retention');
         }
         final rows = await customSelect(
-          'SELECT f.id, COALESCE(f.published_at, f.fetched_at) AS age '
-          'FROM feed_entries f JOIN item_states s ON s.item_id=f.id '
-          'WHERE s.is_read=1 AND s.saved=0',
+          'WITH $_activeAliases SELECT f.id, ($_groupAge) AS age '
+          'FROM feed_entries f LEFT JOIN item_states st ON st.item_id=f.id '
+          'WHERE $_rootOnly AND ($_viewRead)=1 AND ($_viewSaved)=0',
         ).get();
         var count = 0;
         for (final row in rows) {
           final id = row.read<String>('id');
+          final members=await _groupIds(id);
           final policies = await customSelect(
-            'SELECT s.retention_days FROM subscriptions s JOIN feed_entry_sources r '
-            'ON r.subscription_id=s.id WHERE r.item_id=?',
-            variables: [Variable<String>(id)],
+            'SELECT s.retention_days FROM feed_entries f LEFT JOIN feed_entry_sources r '
+            'ON r.item_id=f.id LEFT JOIN subscriptions s ON r.subscription_id=s.id '
+            'WHERE f.id IN ('+List.filled(members.length,'?').join(',')+')',
+            variables:members.map((member)=>Variable<String>(member)).toList(),
           ).get();
           final days = policies.isEmpty ? [globalDays] :
               policies.map((r) => r.readNullable<int>('retention_days') ?? globalDays).toList();
@@ -635,11 +765,8 @@ class ReaderDatabase extends _$ReaderDatabase {
           final longest = days.reduce(max);
           final published = DateTime.fromMillisecondsSinceEpoch(row.read<int>('age') * 1000, isUtc: true);
           if (!published.isBefore(now.subtract(Duration(days: longest)))) continue;
-          await into(evictedEntries).insertOnConflictUpdate(
-            EvictedEntriesCompanion.insert(itemId: id, evictedAt: now.toUtc()),
-          );
-          await _removeLocalItem(id);
-          count++;
+          await _evictGroup(members,now);
+          count+=members.length;
         }
         return count;
       });

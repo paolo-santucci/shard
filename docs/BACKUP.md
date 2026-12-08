@@ -10,9 +10,9 @@ Run from repository root; replace the database path with the actual application 
 
 The ZIP has a consistent SQLite snapshot, manifest, and SHA-256 checksums. No cache or vault files are copied. The archive is plaintext and can include personal content and feed URLs. Use a private destination. Never share it casually. The tool does not detect secrets embedded by a user in arbitrary content/URLs. Existing backups are never overwritten.
 
-Restore requires an initialized schema-v3 database with matching core schema. It validates entries, checksums, bounds and integrity, writes a pre-restore ZIP, then atomically replaces the closed database. The archive keeps old journal data for recovery; restored data is disconnected from sync and old sync identity/tables are removed. A populated restored database must not automatically join a previous workspace.
+Restore requires an initialized schema-v4 database with matching core schema. Matching v3 archives can be restored by adding the empty alias table from the installed schema to the staged database. It validates entries, checksums, bounds and integrity, writes a pre-restore ZIP, then atomically replaces the closed database. The archive keeps old journal data for recovery; restored data is disconnected from sync and old sync identity/tables are removed. A populated restored database must not automatically join a previous workspace.
 
-This implementation is deliberately CLI-only; GUI storage controls and JSON import are still open. Subscription JSON v1 includes public RSS/Atom/YouTube sources, folders associated with them, and membership links. Real graphical validation and crash-injection testing remain open.
+CLI operations and graphical backup/staged recovery are supported; JSON import remains offline CLI. Subscription JSON v1 includes public RSS/Atom/YouTube sources, folders associated with them, and membership links. Real graphical validation and crash-injection testing remain open.
 
 ## Subscription JSON import
 
