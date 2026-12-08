@@ -100,3 +100,7 @@ DAT-08/09: storage settings now invoke consistent online SQLite backup and subsc
 ## Adaptive reader preferences
 
 UI-01–08: added persisted local home, compact/card/automatic modes and theme preferences, resizable desktop navigation/list panels, detail-only full screen, keyboard actions scoped to list focus, read/saved/export indicators, and new-item deferral while scrolled away from top. A distinct Stories section reports provider unavailability rather than fabricating data. Unit tests cover list deferral and preference parsing. CI pending; graphical scroll/resizing acceptance still open.
+
+## Synthetic performance benchmark
+
+Added a disk-backed 100,000-item SQLite fixture and CI benchmark recording initial/reopen latency, first 100 SQL rows, current full-feed stream latency, FTS matches, synthetic bulk index rebuild and one-item reindex. Bulk fixture generation/rebuild is not a measurement of production ingestion or graphical rendering. No performance threshold is claimed. JSON results are saved with the release artifact. Fixed the analyzer warning in the Escape shortcut.

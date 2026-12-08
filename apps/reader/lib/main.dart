@@ -1613,7 +1613,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     return CallbackShortcuts(bindings: {
       const SingleActivator(LogicalKeyboardKey.keyB,control:true):_toggleNavigation,
       const SingleActivator(LogicalKeyboardKey.f11):(){if(selectedEntry!=null) setState(()=>_fullDetail=!_fullDetail);},
-      const SingleActivator(LogicalKeyboardKey.escape):(){if(_fullDetail || _selectedId!=null) setState(()=>{_fullDetail=false,_selectedId=null});},
+      const SingleActivator(LogicalKeyboardKey.escape):(){if(_fullDetail || _selectedId!=null) setState((){_fullDetail=false;_selectedId=null;});},
       const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
       const SingleActivator(LogicalKeyboardKey.keyN, control: true): () { if (!_refreshing) unawaited(_add()); },
       const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
