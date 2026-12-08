@@ -587,7 +587,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(_syncLabel(labels)),
-              Text(labels.syncScope),
+              Text(_sync.domain?.protocolMode == PublicSyncDomain.legacyMode ? labels.syncLegacyScope : labels.syncScope),
               Text(labels.syncPlaintextWarning),
               if (!existing) SwitchListTile(
                 title: Text(create ? labels.syncCreate : labels.syncJoin),
@@ -595,7 +595,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 onChanged: (v) => update(() => create = v),
               ),
               TextFormField(decoration: InputDecoration(labelText: labels.syncRoot),
-                onChanged: (v) => root = v),
+                onChanged: (v) => update(() => root = v)),
               TextFormField(decoration: InputDecoration(labelText: labels.syncUsername),
                 onChanged: (v) => username = v),
               TextFormField(decoration: InputDecoration(labelText: labels.syncPassword),

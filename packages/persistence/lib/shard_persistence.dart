@@ -227,6 +227,7 @@ class ReaderDatabase extends _$ReaderDatabase {
       );
       await _indexEntry(item.id);
       await publicSync?.applyItemState(item.id);
+      await publicSync?.recordItem(item.id);
     }
   });
 
@@ -328,6 +329,7 @@ class ReaderDatabase extends _$ReaderDatabase {
           ),
         );
         await _indexEntry(id);
+        await publicSync?.recordArticle(id,plainText);
       });
 
   Future<void> _createSearchIndex() async {

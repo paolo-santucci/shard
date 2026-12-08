@@ -92,15 +92,16 @@
   "syncSuccess": "Sincronizzazione completata",
   "syncFailed": "Sincronizzazione non riuscita o non disponibile. I dati locali sono conservati.",
   "syncSuspended": "Sincronizzazione sospesa: occorre verificare le autorizzazioni della sorgente.",
-  "syncScope": "Perimetro di test: sottoscrizioni RSS/Atom pubbliche autorizzate, stato di lettura, preferiti ed esportazione. Articoli, sorgenti social, cartelle e immagini non vengono trasferiti.",
+  "syncScope": "Perimetro di test: sottoscrizioni RSS/Atom pubbliche autorizzate, metadati e testo degli articoli, stato di lettura, preferiti ed esportazione. Nessun media, sorgente social o cartella.",
   "syncPlaintextWarning": "Usa una cartella HTTPS privata dedicata. Il registro remoto non è cifrato e viene conservato indefinitamente. Usa soltanto dati di test non sensibili e autorizzati.",
   "syncCreate": "Crea workspace (cartella remota vuota)",
   "syncJoin": "Collega workspace (installazione locale vuota)",
   "syncRoot": "URL cartella HTTPS con / finale",
   "syncUsername": "Nome utente WebDAV",
   "syncPassword": "Password WebDAV",
-  "syncConsent": "Autorizzo le sorgenti pubbliche selezionate e lo stato di lettura per questo workspace di test.",
+  "syncConsent": "Autorizzo le sorgenti pubbliche non sensibili selezionate, i testi degli articoli e lo stato di lettura per questo workspace di test, inclusa la conservazione remota indefinita.",
   "syncNow": "Sincronizza ora",
   "syncDisconnect": "Disconnetti credenziali",
-  "syncAuthorize": "Autorizza per sincronizzazione di test"
+  "syncAuthorize": "Autorizza per sincronizzazione di test",
+  "syncLegacyScope": "Workspace precedente: solo sottoscrizioni e stato di lettura, senza testi degli articoli."
 }

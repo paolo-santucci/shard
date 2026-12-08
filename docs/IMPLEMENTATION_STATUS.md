@@ -71,3 +71,7 @@ Added explicit create/join flow, HTTPS immutable-write probe, selected-source au
 ## Content-addressed blob exchange
 
 Added bounded canonical JSON/GZIP text blobs, SHA-256 integrity verification, durable local blob staging and upload-before-reference/download-before-apply semantics. Identical canonical blobs can be shared even if GZIP encodings differ. Tests cover roundtrip, hash rejection and exchange. Domain capture of authorized content is still pending. CI pending.
+
+## Authorized public RSS text sync
+
+V2 test workspaces add eligible public article metadata, source associations, bounded plain-text feed/extracted article blobs and dependency-delayed materialization. Received text is safely escaped; richer original local markup is retained. Local eviction is respected unless a remote saved/unread state warrants recovery. Existing V1 workspace consent remains state-only. URL query strings are excluded conservatively; oversize texts stay local. Tests expanded to cover remote materialization before independent acquisition. Folders/settings/social data and full fidelity Markdown sync remain open. No real data uploaded during authoring. CI pending.

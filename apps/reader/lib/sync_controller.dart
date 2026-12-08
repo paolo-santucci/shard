@@ -109,6 +109,7 @@ class SyncController {
       await storage.connect();
       _checkActive();
       String workspace;
+      var protocolMode = PublicSyncDomain.mode;
       if (domain == null && create) {
         if ((await storage.list('')).isNotEmpty) {
           throw StateError('Create requires an empty collection');
@@ -128,12 +129,13 @@ class SyncController {
         if (manifest is! Map ||
             manifest['protocolVersion'] != 1 || manifest['codecVersion'] != 1 ||
             manifest['encryptionMode'] != 'none' ||
-            manifest['domain'] != PublicSyncDomain.mode ||
+            !PublicSyncDomain.supportsMode(manifest['domain']) ||
             manifest['workspaceId'] is! String) {
           throw const FormatException('Incompatible workspace');
         }
         workspace = manifest['workspaceId'] as String;
-        if (domain != null && domain!.workspace != workspace) {
+        protocolMode = manifest['domain'] as String;
+        if (domain != null && (domain!.workspace != workspace || domain!.protocolMode != protocolMode)) {
           throw StateError('Installation belongs to another workspace');
         }
         await _probe(storage);
@@ -142,7 +144,7 @@ class SyncController {
       _checkActive();
       if (domain == null) {
         domain = await PublicSyncDomain.attach(db,workspace,
-          joining:!create,approvedSourceIds:create ? approvedSourceIds : {});
+          joining:!create,approvedSourceIds:create ? approvedSourceIds : {},protocolMode:protocolMode);
       }
       domain!.onDirty = schedule;
       _checkActive();
@@ -231,7 +233,7 @@ class SyncController {
       _report(SyncStatus.running);
       final exchange = SyncExchange(journal:current.journal,storage:storage,
         workspace:current.workspace,writer:current.writer,permitted:current.permitted,
-        materialize:current.materialize,requiredDomain:PublicSyncDomain.mode,
+        materialize:current.materialize,requiredDomain:current.protocolMode,
         active:()=>active && !_disposed && !token.isCancelled && !current.suspended);
       await exchange.run();
       _report(SyncStatus.success);

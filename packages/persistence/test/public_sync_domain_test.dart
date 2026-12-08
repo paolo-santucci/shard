@@ -19,7 +19,7 @@ void main() {
     final date = DateTime.utc(2026,12,8);
     final page = FeedPage(title:'Public fixture',sourceType:SourceType.rss,
       items:[FeedItem(id:id,externalId:'1',title:'Fixture',kind:ContentKind.article,
-        fetchedAt:date,url:itemUrl)]);
+        fetchedAt:date,url:itemUrl,feedContent:'<p>Public fixture body</p>')]);
     await a.storePage(url,page);
     final da = await PublicSyncDomain.attach(a,'fixture',
       joining:false,approvedSourceIds:{url.toString()});
@@ -30,10 +30,13 @@ void main() {
       journal:d.journal,storage:storage,workspace:d.workspace,writer:d.writer,
       permitted:d.permitted,materialize:d.materialize,active:()=>true);
     await a.setRead(id,true);
+    await a.storeArticle(id,'# Authorized body','Authorized body',null);
     await exchange(da).run();
     await exchange(db).run();
     expect((await b.getSubscriptions()).single.url,url.toString());
-    // State is durable even before this device acquires the article.
+    expect((await b.watchEntries().first).single.feedContent,contains('Public fixture body'));
+    expect((await b.getArticle(id))?.plainText,'Authorized body');
+    // Independently fetching the same article preserves the synced state.
     await b.storePage(url,page);
     expect((await b.watchStates().first).single.isRead,isTrue);
     await b.setSaved(id,true);
