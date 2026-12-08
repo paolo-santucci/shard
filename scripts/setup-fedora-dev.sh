@@ -92,7 +92,7 @@ base_packages=(
   git gh openssh-clients ca-certificates curl unzip zip tar xz gzip which file
   gcc gcc-c++ clang cmake ninja-build make pkgconf-pkg-config libstdc++-devel
   gtk3-devel glib2-devel libsecret-devel gnome-keyring dbus-daemon dbus-tools
-  sqlite sqlite-devel libcurl-devel openssl-devel
+  sqlite sqlite-devel libcurl-devel openssl openssl-devel
   mesa-libGLU mesa-libEGL mesa-libGL mesa-dri-drivers libglvnd-devel
   egl-utils glx-utils xorg-x11-server-Xvfb xorg-x11-xauth
   dejavu-sans-fonts fontconfig xdg-utils
