@@ -197,13 +197,29 @@ class VaultExporter {
       if (policy == ExistingNotePolicy.overwrite) {
         await temp.rename(target.path);
       } else {
-        final result = await Process.run('ln', ['-T', '--', temp.path, target.path]);
-        if (result.exitCode != 0) {
-          if (await FileSystemEntity.type(target.path, followLinks: false) !=
-              FileSystemEntityType.notFound) {
+        // Another export or Obsidian may claim the selected name between
+        // inspection and publication. Only explicit copy mode can retry.
+        while (true) {
+          final result = await Process.run(
+            'ln', ['-T', '--', temp.path, target.path],
+          );
+          if (result.exitCode == 0) break;
+          final kind = await FileSystemEntity.type(
+            target.path, followLinks: false,
+          );
+          if (kind == FileSystemEntityType.notFound) {
+            throw FileSystemException('Atomic vault publication failed');
+          }
+          if (kind != FileSystemEntityType.file) {
+            throw FileSystemException('Destination is not a regular file');
+          }
+          if (policy != ExistingNotePolicy.copy) {
             throw ExistingNote(target.path);
           }
-          throw FileSystemException('Atomic vault publication failed');
+          if (suffix > 10000) {
+            throw FileSystemException('Too many name collisions');
+          }
+          target = File(p.join(dir, '$name (${suffix++}).md'));
         }
       }
       return ExportResult(p.relative(target.path, from: root),

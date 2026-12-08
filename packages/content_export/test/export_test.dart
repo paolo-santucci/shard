@@ -37,6 +37,42 @@ void main() {
     await expectLater(exporter.write(doc, folder: 'Unsafe'),
         throwsA(isA<FileSystemException>()));
   });
+  test('concurrent explicit copies publish unique notes without overwriting',
+      () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    addTearDown(() => vault.delete(recursive: true));
+    final exporter = VaultExporter(vault);
+    final first = await exporter.write(doc);
+    final existing = File(vault.path + '/' + first.relativePath);
+    await existing.writeAsString('User edit');
+    final copies = await Future.wait(List.generate(8, (_) =>
+        VaultExporter(vault).write(doc, policy: ExistingNotePolicy.copy)));
+    expect(copies.map((copy) => copy.relativePath).toSet(), hasLength(8));
+    expect(await existing.readAsString(), 'User edit');
+    for (final copy in copies) {
+      expect(copy.relativePath, isNot(first.relativePath));
+      final file = File(vault.path + '/' + copy.relativePath);
+      expect(await file.readAsString(), contains('Body {{title}}'));
+    }
+    expect(await Directory(vault.path + '/RSS').list().length, 9);
+  });
+
+  test('copy refuses a symlink occupying a collision suffix', () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    addTearDown(() => vault.delete(recursive: true));
+    final exporter = VaultExporter(vault);
+    final first = await exporter.write(doc);
+    final outsideNote = File(vault.path + '/untouched.md');
+    await outsideNote.writeAsString('Do not replace');
+    final suffix = first.relativePath.replaceFirst('.md', ' (2).md');
+    await Link(vault.path + '/' + suffix).create(outsideNote.path);
+    await expectLater(
+      exporter.write(doc, policy: ExistingNotePolicy.copy),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await outsideNote.readAsString(), 'Do not replace');
+  });
+
   test('copies only explicitly authorized cached images and deduplicates', () async {
     final vault = await Directory.systemTemp.createTemp('shard-vault-');
     addTearDown(() => vault.delete(recursive: true));

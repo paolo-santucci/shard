@@ -17,3 +17,17 @@ Initial HEAD: 19b29d1f51a33cc73a3d6242d5d81f4bffd1be31. Fedora CI run 4817304731
 
 - M6-01 / EXP-03: complete full-note golden coverage for the three source templates and prevent provider title line breaks/control characters from becoming Markdown heading blocks. Preserve the original YAML value.
 - Next: verify Fedora CI; continue remaining export acceptance (e.g. explicit missing-asset behavior and collision recovery) or correct CI failures first.
+
+
+## Checkpoint: concurrent explicit vault copies (2026-12-09)
+
+Initial HEAD: 25a39c756b3e03c09577ac5a05d5df9bdfc5f1c3. Fedora run 48184058613 passed all job steps; its actual job log confirms the three full-note goldens and title-injection test passed. This resolves the prior pending golden baseline to 3/3 validated at the initial HEAD.
+
+M6-02 / EXP-02, EXP-06: when an explicitly requested copy loses a filename race during atomic hard-link publication, retry the next bounded suffix. Refuse non-regular destinations and unrelated publication failures; never change refusal mode to overwrite. Added concurrent eight-copy and symlink-suffix regression tests. No change to source authorization, note content or explicit overwrite behavior.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage is unchanged (0 percentage points). Previous validation is evidence for the initial HEAD only. No Dart/Flutter executable available locally; new regression tests require CI. The task acceptance audit remains outstanding; no full phase or project completion is inferred from this increment. Next: verify Fedora CI, then continue explicit missing-asset warning/text-only confirmation and remaining vault-history acceptance.

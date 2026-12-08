@@ -176,3 +176,8 @@ RSS-04: local persisted text scale and reading column width, approximate reading
 M6-01 / EXP-03: add exact full-note golden fixtures for RSS, YouTube and Instagram template rendering (synthetic data only), covering Markdown structure, JSON-compatible YAML properties, stable ordering, tag deduplication and the optional personal-notes section. Normalize provider title whitespace/control characters for the Markdown heading while retaining the original title in JSON-escaped YAML. A regression fixture prevents multiline provider titles from creating new Markdown blocks. This does not enable Instagram acquisition, add transcripts, or complete all EXP acceptance requirements. Fedora CI for the preceding HEAD 19b29d1 passed (run 48173047313); the new tests have not been executed locally because Dart/Flutter are unavailable. New CI pending.
 
 See DEVELOPMENT.md for the initial comparable measurement.
+
+
+## Concurrent explicit vault copies
+
+M6-02 / EXP-02, EXP-06: retry a bounded suffix after an atomic publication collision only for explicit copy mode, without overwriting the original or following symlinks. Added eight-way concurrent copy and symlink suffix regression tests. Initial Fedora CI 48184058613 passed, including all three export goldens. No local Dart/Flutter runtime available; new CI pending. Missing-asset confirmation and full moved-note recovery remain open.
