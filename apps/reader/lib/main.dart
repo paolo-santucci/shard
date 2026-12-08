@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shard_core/refresh_scheduler.dart';
-import 'package:shard_core/shard_core.dart' show webUri, SourceFailure, FailureType;
+import 'package:shard_core/shard_core.dart' show webUri, SourceFailure, FailureType, instagramProfile, FeedPage, SourceType;
 import 'package:shard_persistence/shard_persistence.dart';
 import 'package:shard_content_processing/shard_content_processing.dart' show extractArticle, formatFeedContent;
 import 'package:shard_content_export/shard_content_export.dart';
@@ -205,6 +205,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _message(labels.invalidUrl);
       return;
     }
+    if ({'instagram.com','www.instagram.com'}.contains(uri.host.toLowerCase())) {
+      final profile = instagramProfile(value);
+      if (profile == null) {
+        _message(labels.instagramInvalid);
+        return;
+      }
+      final db = ref.read(databaseProvider);
+      await _write(() => db.storePage(profile, FeedPage(
+        title: '@'+profile.pathSegments.first, sourceType: SourceType.instagram, items: [],
+      )));
+      if (mounted) _message(labels.instagramManual);
+      return;
+    }
     await _refresh([uri], discover: true);
   }
 
@@ -226,7 +239,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final youtubeMinutes = await _settingLimit(db, 'youtube_minutes', 10, 1440);
       final due = sources.where((s) {
         final minimum = Duration(minutes: s.sourceType == 'youtube' ? youtubeMinutes : rssMinutes);
-        return s.enabled && (s.lastRefresh == null ||
+        return s.enabled && s.sourceType != 'instagram' && (s.lastRefresh == null ||
           now.difference(s.lastRefresh!) >= minimum);
       }).map((s) => Uri.parse(s.url)).toList();
       await _refresh(due);
@@ -240,6 +253,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _refresh(List<Uri> urls, {bool discover = false}) async {
+    urls = urls.where((uri) => !{'instagram.com','www.instagram.com'}.contains(uri.host.toLowerCase())).toList();
     if (_refreshing || !_active || urls.isEmpty) return;
     final labels = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
@@ -441,6 +455,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     switch (action) {
       case 'sync':
         await _authorizeSource(source);
+      case 'openProfile':
+        await _openExternal(source.url);
       case 'refresh':
         await _refresh([Uri.parse(source.url)]);
       case 'pause':
@@ -1068,13 +1084,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           ListTile(
             selected: _sourceId == source.id,
             title: Text(source.name),
-            subtitle: Text(source.sourceType),
+            subtitle: Text(source.sourceType == 'instagram' ? labels.instagramManual : source.sourceType),
             trailing: PopupMenuButton<String>(
               onSelected: (action) => unawaited(_sourceAction(source, action)),
               itemBuilder: (_) => [
                 if (_sync.available && PublicSyncDomain.eligibleSource(source))
                   PopupMenuItem(value:'sync',child:Text(labels.syncAuthorize)),
-                PopupMenuItem(value:'refresh',child:Text(labels.refresh)),
+                if (source.sourceType == 'instagram')
+                  PopupMenuItem(value:'openProfile',child:Text(labels.instagramOpen))
+                else
+                  PopupMenuItem(value:'refresh',child:Text(labels.refresh)),
                 PopupMenuItem(value:'pause',child:Text(source.enabled ? labels.pause : labels.resume)),
                 PopupMenuItem(value:'rename',child:Text(labels.rename)),
                 PopupMenuItem(value:'read',child:Text(labels.markAllRead)),
@@ -1103,7 +1122,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       }
       if (search?.isLoading == true) return const Center(child: CircularProgressIndicator());
       if (search?.hasError == true) return Center(child: Text(labels.refreshFailed));
-      if (filtered.isEmpty) return Center(child: Text(labels.empty));
+      if (filtered.isEmpty) return Center(child: Text(_sourceType == 'instagram' || subscriptions.any((s) => s.id == _sourceId && s.sourceType == 'instagram') ? labels.instagramManual : labels.empty));
       return ListView.builder(
         itemCount: filtered.length,
         itemBuilder: (context, index) {

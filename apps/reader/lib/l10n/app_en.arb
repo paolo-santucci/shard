@@ -7,7 +7,7 @@
   "unread": "Unread",
   "add": "Add feed",
   "refresh": "Refresh",
-  "feedUrl": "Public feed URL or YouTube channel ID",
+  "feedUrl": "Public RSS/Atom URL, YouTube channel ID or Instagram profile URL",
   "cancel": "Cancel",
   "confirm": "Add",
   "empty": "No items yet. Add a public RSS or Atom feed.",
@@ -103,5 +103,8 @@
   "syncNow": "Sync now",
   "syncDisconnect": "Disconnect credentials",
   "syncAuthorize": "Authorize for test sync",
-  "syncLegacyScope": "Legacy workspace: subscriptions and reading state only; no article content."
+  "syncLegacyScope": "Legacy workspace: subscriptions and reading state only; no article content.",
+  "instagramInvalid": "Enter an HTTPS Instagram profile URL without query parameters.",
+  "instagramManual": "Manual profile bookmark; automatic posts and stories unavailable.",
+  "instagramOpen": "Open Instagram profile"
 }

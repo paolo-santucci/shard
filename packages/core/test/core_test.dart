@@ -24,4 +24,17 @@ void main() {
     expect(stableArticleId(a, 'same', null),
         isNot(stableArticleId(b, 'same', null)));
   });
+
+  test('Instagram bookmarks accept profiles only', () {
+    expect(instagramProfile('https://instagram.com/Example.Name/').toString(),
+      'https://www.instagram.com/example.name/');
+    for (final value in [
+      'https://instagram.com/p/123/', 'https://instagram.com/accounts/',
+      'https://instagram.com/stories/example/', 'https://instagram.com/reels/',
+      'https://instagram.com/example/?token=secret',
+      'https://instagram.com.evil.example/example/', 'http://instagram.com/example/',
+    ]) {
+      expect(instagramProfile(value), isNull);
+    }
+  });
 }

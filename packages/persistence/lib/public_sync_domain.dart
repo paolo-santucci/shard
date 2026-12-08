@@ -358,7 +358,13 @@ class PublicSyncDomain {
     final marker = await db.customSelect(
       'SELECT hash FROM sync_materialized_content WHERE item_id=? AND kind=?',
       variables:[Variable<String>(id),Variable<String>(kind)]).getSingleOrNull();
-    if (marker?.read<String>('hash') == hash) return;
+    if (marker?.read<String>('hash') == hash) {
+      if (kind == 'article' && await db.getArticle(id) != null) return;
+      if (kind == 'feed') {
+        final entry = await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingle();
+        if (entry.feedContent.isNotEmpty) return;
+      }
+    }
     final blob = await journal.readBlob(hash);
     if (blob == null) throw StateError('Referenced content blob is missing');
     if (kind == 'feed') {

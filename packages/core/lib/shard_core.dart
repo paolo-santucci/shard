@@ -143,3 +143,20 @@ final class UserItemState {
   final bool saved;
   final bool exported;
 }
+
+
+/// Recognize a profile bookmark, never a post, story, login or API endpoint.
+/// No request or authentication is performed by this parser.
+Uri? instagramProfile(String raw) {
+  final uri = webUri(raw);
+  if (uri == null || uri.scheme != 'https' ||
+      !{'instagram.com','www.instagram.com'}.contains(uri.host.toLowerCase()) ||
+      uri.hasPort || uri.hasQuery || uri.hasFragment) return null;
+  final parts = uri.pathSegments.where((p) => p.isNotEmpty).toList();
+  if (parts.length != 1) return null;
+  final name = parts.single.toLowerCase();
+  if (!RegExp(r'^[a-z0-9._]{1,30}$').hasMatch(name) ||
+      name.startsWith('.') || name.endsWith('.') ||
+      {'accounts','api','explore','p','reel','reels','stories','direct','developer','about','tv','legal','web'}.contains(name)) return null;
+  return Uri.https('www.instagram.com', '/'+name+'/');
+}
