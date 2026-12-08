@@ -44,10 +44,24 @@ final searchProvider = StreamProvider.family((ref, String query) {
   return ref.watch(databaseProvider).searchIds(query);
 });
 
+RandomAccessFile? _installationLock;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final directory = await getApplicationSupportDirectory();
   await directory.create(recursive: true);
+  // Keep the advisory lock alive for the process. The offline recovery
+  // adapter refuses to operate while another Shard instance holds it.
+  final lock = await File(directory.path + Platform.pathSeparator + '.shard.lock')
+      .open(mode: FileMode.append);
+  try {
+    await lock.lock(FileLock.exclusive);
+    _installationLock = lock;
+  } catch (_) {
+    await lock.close();
+    rethrow;
+  }
+  assert(_installationLock != null);
   final db = ReaderDatabase.open(File(
     directory.path + Platform.pathSeparator + 'shard.sqlite',
   ));

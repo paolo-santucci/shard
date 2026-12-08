@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Offline Fedora backup/restore adapter. No external service or dependencies."""
+import argparse
+import contextlib
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+from urllib.parse import urlsplit
+import zipfile
+
+SCHEMA = 3
+MAX_DB = 2 * 1024**3
+MAX_JSON = 16 * 1024**2
+MEMBERS = {"manifest.json", "reader.sqlite", "checksums.json"}
+CORE_TABLES = {
+    "subscriptions", "feed_entries", "feed_entry_sources", "item_states",
+    "article_contents", "local_settings", "export_records", "evicted_entries",
+    "folders", "folder_subscriptions", "item_search", "item_search_data",
+    "item_search_idx", "item_search_content", "item_search_docsize",
+    "item_search_config",
+}
+SYNC_TABLES = {
+    "sync_identity", "sync_events", "sync_checkpoints", "sync_staged_batches",
+    "sync_field_versions", "sync_tombstones",
+}
+SETTINGS = {
+    "vault_path", "attachment_folder", "retention_days", "export_open_after",
+    *("template:" + source for source in ("rss", "youtube", "instagram")),
+    *("notes:" + source for source in ("rss", "youtube", "instagram")),
+}
+
+
+@contextlib.contextmanager
+def locked_database(db):
+    """Same advisory lock as the desktop composition root. Never restore live."""
+    if not db.is_file() or db.is_symlink():
+        raise ValueError("An initialized, regular Shard database is required")
+    with open(db.parent / ".shard.lock", "a+b") as lock:
+        try:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Close Shard before backup or restore") from exc
+        yield
+
+
+def connect(path, readonly=False):
+    mode = "ro" if readonly else "rw"
+    con = sqlite3.connect(path.resolve().as_uri() + "?mode=" + mode, uri=True)
+    con.execute("PRAGMA trusted_schema=OFF")
+    con.execute("PRAGMA busy_timeout=5000")
+    return con
+
+
+def schema(con):
+    rows = con.execute(
+        "SELECT type,name,tbl_name,sql FROM sqlite_schema "
+        "WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
+    ).fetchall()
+    for kind, name, table, sql in rows:
+        if kind not in {"table", "index"} or table not in CORE_TABLES | SYNC_TABLES:
+            raise ValueError("Unknown schema object")
+        if kind == "table" and sql and "VIRTUAL TABLE" in sql.upper():
+            if name != "item_search" or "USING FTS5(" not in sql.upper():
+                raise ValueError("Unexpected virtual table")
+    return [row for row in rows if row[2] not in SYNC_TABLES]
+
+
+def check_db(con):
+    if con.execute("PRAGMA user_version").fetchone()[0] != SCHEMA:
+        raise ValueError("Unsupported database schema version")
+    result = schema(con)
+    if {r[1] for r in result if r[0] == "table"} != CORE_TABLES:
+        raise ValueError("Incomplete Shard schema")
+    if con.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+        raise ValueError("Database integrity check failed")
+    if con.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        raise ValueError("Foreign key integrity check failed")
+    return result
+
+
+def digest(path):
+    with open(path, "rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def json_bytes(data):
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
+
+
+def publish(staged, output):
+    # Atomic no-overwrite publication; temporary file is on the same filesystem.
+    os.chmod(staged, 0o600)
+    os.link(staged, output, follow_symlinks=False)
+
+
+def snapshot(db, output):
+    if not output.parent.is_dir():
+        raise ValueError("Backup destination directory does not exist")
+    with tempfile.TemporaryDirectory(prefix=".shard-backup-", dir=output.parent) as temp:
+        temp = Path(temp)
+        copied = temp / "reader.sqlite"
+        with contextlib.closing(connect(db, readonly=True)) as src:
+            check_db(src)
+            with contextlib.closing(sqlite3.connect(copied)) as dest:
+                src.backup(dest)
+                dest.execute("PRAGMA trusted_schema=OFF")
+                # Only application settings known to contain no credentials.
+                placeholders = ",".join("?" for _ in SETTINGS)
+                dest.execute(
+                    "DELETE FROM local_settings WHERE key NOT IN (" + placeholders +
+                    ") AND key NOT LIKE 'playback:%'", tuple(SETTINGS)
+                )
+                dest.commit()
+                dest.execute("PRAGMA journal_mode=DELETE")
+                dest.execute("VACUUM")
+                check_db(dest)
+        if copied.stat().st_size > MAX_DB:
+            raise ValueError("Database exceeds backup limit")
+        manifest = {
+            "formatVersion": 1, "schemaVersion": SCHEMA, "application": "Shard",
+            "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "containsSecrets": False,
+        }
+        manifest_bytes = json_bytes(manifest)
+        checksums = {
+            "reader.sqlite": digest(copied),
+            "manifest.json": hashlib.sha256(manifest_bytes).hexdigest(),
+        }
+        staged = temp / "backup.zip"
+        with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.write(copied, "reader.sqlite")
+            archive.writestr("manifest.json", manifest_bytes)
+            archive.writestr("checksums.json", json_bytes(checksums))
+        publish(staged, output)
+
+
+def read_small(archive, name):
+    info = archive.getinfo(name)
+    if info.file_size > MAX_JSON:
+        raise ValueError("Backup metadata too large")
+    return archive.read(info)
+
+
+def extract_checked(backup, target):
+    if backup.stat().st_size > MAX_DB + MAX_JSON:
+        raise ValueError("Backup archive exceeds limit")
+    with zipfile.ZipFile(backup) as archive:
+        infos = archive.infolist()
+        if len(infos) != 3 or {i.filename for i in infos} != MEMBERS:
+            raise ValueError("Unexpected or duplicate archive entries")
+        for info in infos:
+            if info.is_dir() or info.flag_bits & 1:
+                raise ValueError("Unsupported archive member")
+        manifest_bytes = read_small(archive, "manifest.json")
+        manifest = json.loads(manifest_bytes)
+        checksums = json.loads(read_small(archive, "checksums.json"))
+        if (manifest.get("formatVersion") != 1 or manifest.get("schemaVersion") != SCHEMA
+                or manifest.get("application") != "Shard"):
+            raise ValueError("Incompatible backup manifest")
+        if checksums.get("manifest.json") != hashlib.sha256(manifest_bytes).hexdigest():
+            raise ValueError("Manifest checksum mismatch")
+        if archive.getinfo("reader.sqlite").file_size > MAX_DB:
+            raise ValueError("Database exceeds restore limit")
+        total = 0
+        with archive.open("reader.sqlite") as src, open(target, "xb") as dst:
+            for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                total += len(chunk)
+                if total > MAX_DB:
+                    raise ValueError("Expanded database exceeds restore limit")
+                dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+        if digest(target) != checksums.get("reader.sqlite"):
+            raise ValueError("Database checksum mismatch")
+
+
+def restore(db, backup, previous):
+    if db.resolve() == previous.resolve():
+        raise ValueError("Recovery path must differ from database")
+    with tempfile.TemporaryDirectory(prefix=".shard-restore-", dir=db.parent) as temp:
+        target = Path(temp) / "restored.sqlite"
+        extract_checked(backup, target)
+        with contextlib.closing(connect(db)) as current:
+            expected = check_db(current)
+            result = current.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if result and result[0] != 0:
+                raise ValueError("Database is busy")
+        with contextlib.closing(connect(target)) as recovered:
+            if check_db(recovered) != expected:
+                raise ValueError("Backup schema differs from installed schema")
+            # Archive retains the original journal for manual recovery. Never
+            # activate the restored writer or replay its old sequence numbers.
+            for table in sorted(SYNC_TABLES):
+                recovered.execute("DROP TABLE IF EXISTS " + table)
+            recovered.commit()
+            recovered.execute("PRAGMA journal_mode=DELETE")
+            recovered.execute("VACUUM")
+            check_db(recovered)
+        # Keep a complete backup of the current data before atomic replacement.
+        snapshot(db, previous)
+        for suffix in ("-wal", "-shm", "-journal"):
+            if Path(str(db) + suffix).exists():
+                raise ValueError("Live journal exists; refusing replacement")
+        os.chmod(target, 0o600)
+        os.replace(target, db)
+        fd = os.open(db.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def subscriptions(db, output):
+    with contextlib.closing(connect(db, readonly=True)) as con:
+        check_db(con)
+        rows = con.execute(
+            "SELECT id,url,name,source_type,enabled,retention_days "
+            "FROM subscriptions WHERE source_type IN ('rss','atom','youtube') ORDER BY id"
+        ).fetchall()
+        sources = []
+        for id_, url, name, kind, enabled, days in rows:
+            parsed = urlsplit(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username:
+                continue
+            sources.append(dict(id=id_, url=url, name=name, sourceType=kind,
+                                enabled=bool(enabled), retentionDays=days))
+        ids = {s["id"] for s in sources}
+        memberships = [dict(folderId=f, subscriptionId=s) for f, s in con.execute(
+            "SELECT folder_id,subscription_id FROM folder_subscriptions"
+        ) if s in ids]
+        used = {m["folderId"] for m in memberships}
+        folders = [dict(id=i, name=n) for i, n in con.execute("SELECT id,name FROM folders")
+                   if i in used]
+        data = {"formatVersion": 1, "subscriptions": sources,
+                "folders": folders, "memberships": memberships}
+    with tempfile.TemporaryDirectory(prefix=".shard-subscriptions-", dir=output.parent) as temp:
+        staged = Path(temp) / "subscriptions.json"
+        staged.write_bytes(json_bytes(data))
+        publish(staged, output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", required=True, type=Path, help="Initialized Shard database")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for command in ("backup", "subscriptions"):
+        p = sub.add_parser(command)
+        p.add_argument("output", type=Path)
+    p = sub.add_parser("restore")
+    p.add_argument("backup", type=Path)
+    p.add_argument("--previous", required=True, type=Path,
+                   help="New ZIP path for the pre-restore database")
+    p.add_argument("--confirm-replace", action="store_true", required=True)
+    args = parser.parse_args()
+    try:
+        with locked_database(args.db):
+            if args.command == "backup":
+                snapshot(args.db, args.output)
+            elif args.command == "subscriptions":
+                subscriptions(args.db, args.output)
+            else:
+                restore(args.db, args.backup, args.previous)
+    except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile) as exc:
+        # CLI errors avoid dumping database rows, credentials or archive contents.
+        parser.exit(1, "Shard backup operation failed: " + type(exc).__name__ + "\n")
+    print("Completed. Backup files are plaintext; store them privately.")
+
+
+if __name__ == "__main__":
+    main()

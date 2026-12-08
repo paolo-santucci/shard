@@ -51,3 +51,7 @@ CI run 47923318566 reported every job step successful, including Fedora analysis
 ## December 8 follow-up
 
 Corrected the public YouTube Atom endpoint to /feeds/videos.xml (legacy recognition retained). Added bounded transient GET retry, HTTP Retry-After parsing and persisted source cooldown for server-directed waits, missing resources and access denial. Added editable source-specific templates, validation, thematic tags and persisted note/open preferences. CI pending for this revision. Full refresh scheduling and domain synchronization remain incomplete.
+
+## Offline recovery adapter
+
+Added Python 3 standard-library CLI for consistent SQLite ZIP backup, verified restore with pre-restore recovery ZIP, disconnected sync identity, advisory installation lock and versioned public subscription JSON export. Backup tests are part of CI. Restore currently accepts matching schema v3 only; GUI controls, JSON import, and crash/concurrency validation are still open. No user test requested.
