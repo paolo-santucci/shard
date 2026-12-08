@@ -20,9 +20,12 @@ String plainFeedText(String input) {
   return (fragment.text ?? '').trim();
 }
 
+const _mediaNamespace = 'http://search.yahoo.com/mrss/';
+bool _isMedia(XmlElement node) => node.namespaceUri==_mediaNamespace;
+
 XmlElement? _child(XmlElement node, String name) {
   for (final child in node.childElements) {
-    if (child.name.local == name) return child;
+    if (child.name.local == name && !_isMedia(child)) return child;
   }
   return null;
 }
@@ -75,7 +78,50 @@ Uri? _link(XmlElement item, Uri base) {
   return null;
 }
 
-/// RSS 0.9x/2.0, RDF and Atom structural parser. No article prefetch.
+String _atomContent(XmlElement? element) {
+  if(element==null) return '';
+  final type=element.getAttribute('type')??'text';
+  if(element.getAttribute('src')!=null) return '';
+  if(type=='xhtml') return element.innerXml;
+  if(type=='html' || type=='text/html') return element.innerText;
+  if(type=='text' || type=='text/plain') return const HtmlEscape().convert(element.innerText);
+  return '';
+}
+
+/// Preserve only declared image previews, not playable media enclosures.
+String _withMedia(XmlElement node,Uri base,String markup) {
+  final media=node.descendants.whereType<XmlElement>().where(_isMedia).toList();
+  if(media.isEmpty) return markup;
+  var result=markup;
+  if(result.trim().isEmpty) {
+    final descriptions=media.where((e)=>e.name.local=='description');
+    if(descriptions.isNotEmpty) {
+      final description=descriptions.first;
+      result=description.getAttribute('type')=='html'
+          ? description.innerText : const HtmlEscape().convert(description.innerText);
+    }
+  }
+  final existing=<Uri>{};
+  for(final image in html.parseFragment(result).querySelectorAll('img')) {
+    final uri=webUri(image.attributes['src'],base:base);
+    if(uri!=null) existing.add(uri);
+  }
+  final appended=StringBuffer();
+  var count=0;
+  for(final element in media) {
+    final name=element.name.local;
+    final type=(element.getAttribute('type')??'').toLowerCase();
+    final medium=(element.getAttribute('medium')??'').toLowerCase();
+    if(name!='thumbnail' && !(name=='content' && (medium=='image' || type.startsWith('image/')))) continue;
+    final uri=webUri(element.getAttribute('url'),base:base);
+    if(uri==null || !existing.add(uri)) continue;
+    appended.write('<p><img src="'+const HtmlEscape().convert(uri.toString())+'"></p>');
+    if(++count>=12) break;
+  }
+  return result+appended.toString();
+}
+
+/// RSS 0.9x/2.0, RDF, Atom and Media RSS previews. No article prefetch.
 FeedPage parseFeed(String xml, Uri feedUrl, DateTime now) {
   if (utf8.encode(xml).length > maxFeedBytes ||
       RegExp(r'<!DOCTYPE|<!ENTITY', caseSensitive: false).hasMatch(xml)) {
@@ -119,11 +165,11 @@ FeedPage parseFeed(String xml, Uri feedUrl, DateTime now) {
     final id = videoId == null
         ? stableArticleId(feedUrl, external, link)
         : 'youtube:$videoId';
-    final content = _text(node, 'encoded') ??
-        _text(node, 'content') ??
-        _text(node, 'description') ??
-        _text(node, 'summary') ??
-        '';
+    final ordinary = atom
+        ? _atomContent(_child(node,'content'))
+        : _text(node,'encoded') ?? _text(node,'content') ?? _text(node,'description') ?? '';
+    final content=_withMedia(node,feedUrl,ordinary.trim().isNotEmpty
+        ? ordinary : atom ? _atomContent(_child(node,'summary')) : _text(node,'summary')??'');
     // Only an explicit provider Shorts permalink proves this classification.
     // A watch URL or short duration is not evidence of a standard video.
     final short = videoId != null && link != null &&

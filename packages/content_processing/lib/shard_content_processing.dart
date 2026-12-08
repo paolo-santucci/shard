@@ -23,6 +23,23 @@ const _discard =
 
 String _clean(String value) => value.replaceAll(RegExp(r'\s+'), ' ').trim();
 
+const _blocks={'p','div','article','section','main','li','ul','ol','br','tr','td','th',
+  'blockquote','pre','h1','h2','h3','h4','h5','h6','figcaption'};
+
+String _plain(Node root) {
+  final buffer=StringBuffer();
+  void append(Node node) {
+    if(node is Text) { buffer.write(node.text); return; }
+    if(node is! Element) return;
+    final boundary=_blocks.contains(node.localName);
+    if(boundary) buffer.write(' ');
+    for(final child in node.nodes) { append(child); }
+    if(boundary) buffer.write(' ');
+  }
+  append(root);
+  return _clean(buffer.toString());
+}
+
 /// Prevent remote HTML, Markdown directives and wiki-links from becoming
 /// active markup in generated notes. Structural markup is emitted by us.
 String escapeMarkdown(String value) => value.replaceAllMapped(
@@ -42,11 +59,15 @@ ArticleContent? extractArticle(String markup, Uri pageUrl) {
   }
   final candidates = doc.querySelectorAll('article, main, [role=main]');
   if (candidates.isEmpty) return null;
-  final ordered = [...candidates]..sort(
-    (a, b) => _clean(b.text).length.compareTo(_clean(a.text).length),
-  );
-  final candidate = ordered.first;
-  final plain = _clean(candidate.text);
+  final ranked=[for(final candidate in candidates) (element:candidate,text:_plain(candidate))];
+  ranked.sort((a,b) {
+    final articleA=a.element.localName=='article' && a.text.length>=120;
+    final articleB=b.element.localName=='article' && b.text.length>=120;
+    if(articleA!=articleB) return articleA?-1:1;
+    return b.text.length.compareTo(a.text.length);
+  });
+  final candidate=ranked.first.element;
+  final plain=ranked.first.text;
   // A minimum is only an extraction-quality heuristic, not evidence that
   // a publisher has made the entire article available.
   if (plain.length < 120) return null;
@@ -93,6 +114,43 @@ ArticleContent _render(Element root, Uri base, {Uri? canonicalUrl}) {
           .fold<int>(3, (max, m) => m[0]!.length >= max ? m[0]!.length + 1 : max));
       return '\n\n$fence\n$text\n$fence\n\n';
     }
+    if(tag=='code') {
+      final value=node.text.replaceAll(RegExp(r'[\r\n]+'),' ');
+      final fence='\x60' * RegExp(r'\x60+').allMatches(value)
+          .fold<int>(1,(n,m)=>m[0]!.length>=n?m[0]!.length+1:n);
+      return fence+' '+value+' '+fence;
+    }
+    if(tag=='table') {
+      final rows=node.querySelectorAll('tr').map((row)=>row.children
+          .where((cell)=>{'td','th'}.contains(cell.localName)).toList())
+          .where((cells)=>cells.isNotEmpty).toList();
+      if(rows.isNotEmpty && rows.length<=200 && rows.first.length<=32 &&
+          rows.every((cells)=>cells.length==rows.first.length &&
+            cells.every((cell)=>!cell.attributes.containsKey('rowspan') &&
+                !cell.attributes.containsKey('colspan')))) {
+        String line(List<Element> cells)=>'| '+cells.map((c)=>escapeMarkdown(_plain(c))).join(' | ')+' |';
+        final header=rows.first.any((c)=>c.localName=='th');
+        final width=rows.first.length;
+        return '\n\n'+(header?line(rows.first):'| '+List.filled(width,' ').join(' | ')+' |')+
+            '\n| '+List.filled(width,'---').join(' | ')+' |\n'+
+            rows.skip(header?1:0).map(line).join('\n')+'\n\n';
+      }
+      return '\n\n'+rows.map((r)=>r.map((c)=>escapeMarkdown(_plain(c))).join(' | ')).join('\n')+'\n\n';
+    }
+    if(tag=='ol' || tag=='ul') {
+      var index=int.tryParse(node.attributes['start']??'')??1;
+      if(index<1 || index>1000000) index=1;
+      final lines=<String>[];
+      for(final child in node.children.where((c)=>c.localName=='li')) {
+        final explicit=int.tryParse(child.attributes['value']??'');
+        if(explicit!=null && explicit>=1 && explicit<=1000000) index=explicit;
+        final prefix=tag=='ol'?index.toString()+'. ':'- ';
+        index++;
+        final item=child.nodes.map(render).join().trim();
+        lines.add(prefix+item.replaceAll('\n','\n'+(' '*prefix.length)));
+      }
+      return '\n\n'+lines.join('\n')+'\n\n';
+    }
     final content = node.nodes.map(render).join();
     if (tag != null && RegExp(r'^h[1-6]$').hasMatch(tag)) {
       return '\n\n' + ('#' * int.parse(tag.substring(1))) +
@@ -108,12 +166,8 @@ ArticleContent _render(Element root, Uri base, {Uri? canonicalUrl}) {
       case 'em':
       case 'i':
         return '*' + content.trim() + '*';
-      case 'code':
-        return content;
       case 'li':
         return '\n- ' + content.trim();
-      case 'ul':
-      case 'ol':
       case 'p':
       case 'section':
       case 'div':
@@ -134,8 +188,8 @@ ArticleContent _render(Element root, Uri base, {Uri? canonicalUrl}) {
   }
 
   return ArticleContent(
-    markdown: render(root).replaceAll(RegExp(r'\n{3,}'), '\n\n').trim(),
-    plainText: _clean(root.text),
+    markdown: render(root).trim(),
+    plainText: _plain(root),
     images: List.unmodifiable(images.toSet()),
     canonicalUrl: canonicalUrl,
   );

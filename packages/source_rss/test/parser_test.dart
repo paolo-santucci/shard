@@ -76,4 +76,39 @@ void main() {
     expect(page('https://example.test/shorts/abcdefghijk').items.single.kind,ContentKind.video);
     expect(page('https://www.youtube.com/shorts/zyxwvutsrqp').items.single.kind,ContentKind.video);
   });
+
+  test('Media RSS preserves description and safe declared images, not video enclosures', () {
+    final page=parseFeed('''
+<rss xmlns:m="http://search.yahoo.com/mrss/" xmlns:fake="https://invalid.test/">
+<channel><title>Media fixture</title><item><guid>1</guid><title>Media</title>
+<m:group><m:description>Plain &lt;tag&gt; text</m:description>
+<m:thumbnail url="/photo.png"/><m:thumbnail url="/photo.png"/>
+<m:content url="/image.jpg" type="image/jpeg"/>
+<m:content url="/movie.mp4" type="video/mp4"/>
+<m:thumbnail url="javascript:alert(1)"/>
+<fake:thumbnail url="/foreign.png"/>
+</m:group></item></channel></rss>''',url,now);
+    final content=page.items.single.feedContent;
+    expect(content,contains('Plain &lt;tag&gt; text'));
+    expect(content,contains('https://example.org/photo.png'));
+    expect(content,contains('https://example.org/image.jpg'));
+    expect(RegExp('photo.png').allMatches(content),hasLength(1));
+    expect(content,isNot(contains('movie.mp4')));
+    expect(content,isNot(contains('javascript:')));
+    expect(content,isNot(contains('foreign.png')));
+  });
+
+  test('Atom preserves XHTML and escapes literal text without following src', () {
+    final page=parseFeed('''
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom</title>
+<entry><id>one</id><title>One</title><content type="xhtml">
+<div xmlns="http://www.w3.org/1999/xhtml"><p>Rich <b>text</b></p></div>
+</content></entry>
+<entry><id>two</id><title>Two</title><content type="text">&lt;literal&gt;</content></entry>
+<entry><id>three</id><title>Three</title><content src="/external"/><summary>Fallback</summary></entry>
+</feed>''',url,now);
+    expect(page.items[0].feedContent,contains('<b>text</b>'));
+    expect(page.items[1].feedContent,contains('&lt;literal&gt;'));
+    expect(page.items[2].feedContent,'Fallback');
+  });
 }
