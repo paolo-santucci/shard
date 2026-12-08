@@ -120,3 +120,7 @@ The initial UI query now selects 100 matching rows plus a sentinel, applying sou
 ## Portable template sharing V4
 
 New V4 workspaces can explicitly publish structural export templates (three source types). A strict allowlist excludes arbitrary text, paths, URLs, embeds and scripts; local custom templates remain independent. Remote LWW updates populate a shared cache, without replacing an existing local override. A per-template selection follows/publishes the shared version. Restored backups preserve effective local templates while disconnected. V1–V3 consent remains unchanged. Tests cover publication, convergence, local override and legacy denial. CI pending.
+
+## Event-driven connectivity recovery
+
+REF-01: integrated platform connectivity hints with a pure Dart reconnect gate. Offline-to-available edges coalesce into one eligible foreground refresh (including WebDAV); busy/hidden states defer, and cooldowns remain enforced. No polling, external reachability probe or daemon. Missing platform signals fall back to startup/manual refresh. Removed the two redundant imports reported by the last successful CI. New gate tests committed; Fedora CI and live NetworkManager behavior are not yet verified. See ADR-022.

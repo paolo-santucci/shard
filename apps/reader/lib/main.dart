@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shard_core/refresh_scheduler.dart';
+import 'package:shard_core/reconnect_gate.dart';
 import 'package:shard_core/portable_template.dart';
 import 'package:shard_core/shard_core.dart' show webUri, SourceFailure, FailureType, instagramProfile, FeedPage, SourceType;
 import 'package:shard_persistence/shard_persistence.dart';
@@ -26,8 +27,10 @@ import 'sync_controller.dart';
 import 'diagnostics.dart';
 import 'recovery.dart';
 import 'view_preferences.dart';
+import 'connectivity_hints.dart';
 import 'package:shard_persistence/public_sync_domain.dart';
 
+final connectivityHintsProvider = Provider<Stream<ConnectivityHint>>((ref) => const Stream.empty());
 final diagnosticsProvider = Provider<DiagnosticLog?>((ref) => null);
 final recoveryProvider = Provider<RecoveryService?>((ref)=>null);
 final recoveryStartupProvider = Provider<RecoveryStartup>((ref)=>RecoveryStartup.none);
@@ -79,6 +82,7 @@ Future<void> main() async {
   await cache.setLimit(cacheMb.clamp(0, 10000) * 1000000);
   runApp(ProviderScope(
     overrides: [databaseProvider.overrideWithValue(db),
+      connectivityHintsProvider.overrideWithValue(platformConnectivityHints()),
       diagnosticsProvider.overrideWithValue(DiagnosticLog(Directory(directory.path + Platform.pathSeparator + 'diagnostics'))),
       recoveryProvider.overrideWithValue(recovery),
       recoveryStartupProvider.overrideWithValue(startupRecovery)],
@@ -152,6 +156,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   bool _exporting = false;
   bool _active = true;
   bool _refreshing = false;
+  bool _automaticRunning = false;
+  bool _initialized = false;
+  bool _resumeRequested = false;
+  final _reconnect = ReconnectGate();
+  StreamSubscription<ConnectivityHint>? _connectivitySubscription;
   bool _cancelled = false;
   String? _selectedId;
   String? _sourceId;
@@ -177,6 +186,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         });
       }
     });
+    _connectivitySubscription = ref.read(connectivityHintsProvider).listen((hint) {
+      _reconnect.observe(hint);
+      _drainAutomaticRefresh();
+    }, onError: (Object error, StackTrace stack) {
+      // A platform signal is advisory; normal startup/manual refresh works.
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_initialize());
     });
@@ -189,8 +204,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _message(recovery == RecoveryStartup.restored ? labels.recoveryRestored : labels.recoveryFailed);
     }
     await _loadViewPreferences();
+    if (!mounted) return;
     await _sync.initialize();
-    if (mounted) await _autoRefresh();
+    if (!mounted) return;
+    _initialized = true;
+    _resumeRequested = true;
+    _drainAutomaticRefresh();
   }
 
   Future<void> _loadViewPreferences() async {
@@ -244,13 +263,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     } else if (state == AppLifecycleState.resumed && _hiddenAt != null) {
       final elapsed = DateTime.now().difference(_hiddenAt!);
       _hiddenAt = null;
-      if (elapsed >= const Duration(minutes: 5)) unawaited(_autoRefresh());
+      if (elapsed >= const Duration(minutes: 5)) _resumeRequested = true;
     }
+    if (_active) _drainAutomaticRefresh();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_connectivitySubscription?.cancel());
     for (final token in _requests) { token.cancel(); }
     _articleRequest?.cancel();
     _client.close();
@@ -357,8 +378,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
   }
 
+  void _drainAutomaticRefresh() {
+    if (!mounted || !_initialized || !_active || _refreshing || _automaticRunning) return;
+    final reconnected = _reconnect.take(active:true,idle:true);
+    if (!_resumeRequested && !reconnected) return;
+    _resumeRequested = false;
+    unawaited(_autoRefresh());
+  }
+
   Future<void> _autoRefresh() async {
-    if (!mounted || !_active || _refreshing) return;
+    if (!mounted || !_active || _refreshing || _automaticRunning) return;
+    _automaticRunning = true;
     try {
       final db = ref.read(databaseProvider);
       await _sync.run();
@@ -370,7 +400,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final youtubeMinutes = await _settingLimit(db, 'youtube_minutes', 10, 1440);
       final due = sources.where((s) {
         final minimum = Duration(minutes: s.sourceType == 'youtube' ? youtubeMinutes : rssMinutes);
-        return s.enabled && s.sourceType != 'instagram' && (s.lastRefresh == null ||
+        return s.enabled && s.sourceType != 'instagram' &&
+          (s.blockedUntil == null || !now.isBefore(s.blockedUntil!)) && (s.lastRefresh == null ||
           now.difference(s.lastRefresh!) >= minimum);
       }).map((s) => Uri.parse(s.url)).toList();
       await _refresh(due);
@@ -380,6 +411,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       }
     } catch (_) {
       if (mounted) _message(AppLocalizations.of(context)!.refreshFailed);
+    } finally {
+      _automaticRunning = false;
+      _drainAutomaticRefresh();
     }
   }
 
@@ -470,6 +504,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       if (active()) _message(labels.refreshFailed);
     } finally {
       if (mounted) setState(() => _refreshing = false);
+      _drainAutomaticRefresh();
     }
   }
 

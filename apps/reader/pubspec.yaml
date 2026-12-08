@@ -25,6 +25,7 @@ dependencies:
   shard_media: any
   shard_sync_webdav: any
   flutter_secure_storage: 10.3.4
+  connectivity_plus: 7.3.2
 dev_dependencies:
   flutter_test:
     sdk: flutter

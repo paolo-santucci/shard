@@ -27,3 +27,5 @@ Accepted denotes confirmed choices; proposed implementation details are not meas
 - [ADR-020: Explicit public folder sharing and safe settings](ADR-020.md) — Implementation decision
 
 - [ADR-021: Portable shared templates](ADR-021.md) — Implementation decision
+
+- [ADR-022: Event-driven connectivity hints](ADR-022.md) — Implementation decision
