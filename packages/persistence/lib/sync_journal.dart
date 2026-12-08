@@ -27,6 +27,11 @@ class SyncJournal {
         PRIMARY KEY(writer,sequence)
       )''');
     await db.customStatement('''
+      CREATE INDEX IF NOT EXISTS sync_create_instance
+      ON sync_events(json_extract(json,'$.entityId'))
+      WHERE json_extract(json,'$.entityType')='subscription'
+        AND json_extract(json,'$.operation')='create' ''');
+    await db.customStatement('''
       CREATE TABLE IF NOT EXISTS sync_checkpoints(
         writer TEXT PRIMARY KEY, sequence INTEGER NOT NULL
       )''');

@@ -146,3 +146,7 @@ New explicit test workspace mode extends V4 with authorized YouTube channel IDs,
 ## Canonical evidence synchronization V6
 
 V6 introduces opt-in, per-article versioned canonical URL/text-hash evidence for independently verified public articles. Both identities must be eligible, the self-canonical target must exist, current blob hashes must match and local extracts must agree. Changed evidence, missing dependencies and local-only associations suppress grouping. Local and remote original IDs remain intact. V1-V5 permissions are unchanged. Tests cover two installations, opposite acquisition order, state updates and revision invalidation. Local retention and richer local text can affect the visible projection. See ADR-026. CI pending; concurrent deletion/save recovery and real server validation remain open.
+
+## Saved-item recovery across subscription deletion
+
+V6 now recovers eligible saved orphan items from the journal after concurrent local removal and remote save, including a tombstone received before its create. No subscription resurrection; historical unsaved orphans are not imported into fresh installs. Existing authorized retained items can synchronize logical state but not new content. Duplicate-source edits apply to all active instances. Registered the canonical evidence entity in the common codec. Added a three-installation reversed-writer fixture. See ADR-027. V5 Fedora run 48169829479 passed; V6 changes pending CI.

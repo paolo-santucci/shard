@@ -11,7 +11,7 @@ final _identifier = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 const _entities = {
   'subscription', 'folder', 'folderSubscription', 'feedItem',
   'feedItemSource', 'feedItemState', 'exportRecord', 'setting', 'template',
-  'content', 'transcript',
+  'content', 'transcript', 'articleCanonical',
 };
 const _operations = {
   'create', 'patch', 'delete', 'link', 'unlink', 'exportSucceeded', 'alias',

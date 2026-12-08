@@ -301,7 +301,7 @@ class PublicSyncDomain {
   Future<bool> isSourceAuthorized(String localId) async =>
       !suspended && (await _instances(localId)).isNotEmpty;
 
-  Future<bool> _itemEligible(String itemId) async {
+  Future<bool> _itemEligible(String itemId,{bool allowRetainedState=false}) async {
     if (suspended || !_eligibleItemId(itemId)) return false;
     if (includesVideo) {
       final item=await (db.select(db.feedEntries)..where((t)=>t.id.equals(itemId))).getSingleOrNull();
@@ -309,7 +309,9 @@ class PublicSyncDomain {
     }
     final sources = await (db.select(db.feedEntrySources)
       ..where((t) => t.itemId.equals(itemId))).get();
-    if (sources.isEmpty) return false;
+    if (sources.isEmpty) {
+      return includesAliases && allowRetainedState && await _retainedItemEligible(itemId);
+    }
     for (final source in sources) {
       if (!await isSourceAuthorized(source.subscriptionId)) return false;
       if (includesVideo) {
@@ -319,6 +321,49 @@ class PublicSyncDomain {
       }
     }
     return true;
+  }
+
+  /// Retained state is eligible only with an actual previously authorized
+  /// journal membership and a terminal tombstone for that exact instance.
+  /// Read the validated immutable create event, since its field projection
+  /// was removed by delete-wins. No new content is emitted for orphan items.
+  Future<bool> _hasDeletedSource(String id) async {
+    final rows=await db.customSelect('''
+      SELECT DISTINCT json_extract(e.json,'$.payload.sourceType') AS source_type,
+             json_extract(e.json,'$.payload.url') AS url
+      FROM sync_field_versions v
+      JOIN sync_tombstones t ON t.entity_type='subscription'
+        AND t.entity_id=substr(v.entity_id,-32)
+      JOIN sync_events e ON json_extract(e.json,'$.entityId')=t.entity_id
+        AND json_extract(e.json,'$.entityType')='subscription'
+        AND json_extract(e.json,'$.operation')='create'
+      WHERE v.entity_type='feedItemSource' AND v.entity_id LIKE ?
+        AND v.field='present' AND v.json='true'
+      ''',variables:[Variable<String>(id+':%')]).get();
+    return rows.any((row) {
+      final type=row.readNullable<String>('source_type');
+      final url=row.readNullable<String>('url');
+      return type!=null && url!=null && _sourceEligible(type,url,video:includesVideo) &&
+        (type=='youtube')==_videoId.hasMatch(id);
+    });
+  }
+
+  Future<bool> _retainedItemEligible(String id) async {
+    final metadata=await journal.values('feedItem',id);
+    if(metadata==null || !_validMetadata(id,metadata)) return false;
+    final entry=await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
+    return entry!=null && entry.url==metadata['url'] && await _hasDeletedSource(id);
+  }
+
+  Future<void> _revisitSourceItems(String instance) async {
+    if(!includesContent) return;
+    final pending=await db.customSelect(
+      "SELECT DISTINCT entity_id FROM sync_field_versions WHERE entity_type='feedItemSource' AND entity_id LIKE ?",
+      variables:[Variable<String>('%:'+instance)]).get();
+    for(final relation in pending) {
+      final key=relation.read<String>('entity_id');
+      await _materializeItem(key.substring(0,key.lastIndexOf(':')));
+    }
   }
 
   Future<void> _append(String type,String id,String op,Map<String,Object?> payload) async {
@@ -579,16 +624,23 @@ class PublicSyncDomain {
       if(sub!=null && eligibleSource(sub,video:includesVideo) &&
           (sub.sourceType=='youtube')==_videoId.hasMatch(id)) sources.add(localId);
     }
-    if (sources.isEmpty) return;
     final state = await journal.values('feedItemState',id);
+    final existing = await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
+    if (sources.isEmpty) {
+      // Deletion and a later/concurrent save are independent. Never revive
+      // the subscription. Recover the allowed item if saved, or update an
+      // already retained local copy; avoid importing unsaved historical
+      // orphans into a fresh installation.
+      if(!includesAliases || (existing==null && state?['saved']!=true) ||
+          !await _hasDeletedSource(id)) return;
+    }
     final evicted = await (db.select(db.evictedEntries)
       ..where((t)=>t.itemId.equals(id))).getSingleOrNull();
     if (evicted != null) {
       if (state?['saved'] != true && state?['read'] != false) return;
       await (db.delete(db.evictedEntries)..where((t)=>t.itemId.equals(id))).go();
     }
-    final existing = await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
-    if (existing != null && !await _itemEligible(id)) return;
+    if (existing != null && !await _itemEligible(id,allowRetainedState:true)) return;
     await db.into(db.feedEntries).insertOnConflictUpdate(FeedEntriesCompanion.insert(
       id:id,externalId:existing?.externalId ?? id,title:metadata['title'] as String,
       kind:_videoKind(id,metadata['url'] as String)??'article',url:Value(metadata['url'] as String),
@@ -807,7 +859,11 @@ class PublicSyncDomain {
   Future<void> sourceChanged(String localId,Map<String,Object?> fields) async {
     if (suspended) return;
     final instances = await _instances(localId);
-    if (instances.isNotEmpty) await _append('subscription',instances.first,'patch',fields);
+    // A logical source can have several concurrently created instances.
+    // Apply the edit to all active instances so deleting one does not erase it.
+    for(final instance in instances) {
+      await _append('subscription',instance,'patch',fields);
+    }
   }
 
   Future<void> sourceRemoved(String localId) async {
@@ -819,11 +875,11 @@ class PublicSyncDomain {
   }
 
   Future<void> recordState(String id,Map<String,Object?> fields) async {
-    if (await _itemEligible(id)) await _append('feedItemState',id,'patch',fields);
+    if (await _itemEligible(id,allowRetainedState:true)) await _append('feedItemState',id,'patch',fields);
   }
 
   Future<void> recordExport(String id) async {
-    if (await _itemEligible(id)) {
+    if (await _itemEligible(id,allowRetainedState:true)) {
       await _append('feedItemState',id,'exportSucceeded',{'exportId':randomId()});
     }
   }
@@ -831,7 +887,7 @@ class PublicSyncDomain {
   /// State may precede the local feed item. Retain the projection in the
   /// journal, then materialize when the item is independently acquired.
   Future<void> applyItemState(String id) async {
-    if (!await _itemEligible(id)) return;
+    if (!await _itemEligible(id,allowRetainedState:true)) return;
     final fields = await journal.values('feedItemState',id);
     if (fields == null || fields.isEmpty) return;
     await (db.update(db.itemStates)..where((t) => t.itemId.equals(id))).write(
@@ -903,6 +959,9 @@ class PublicSyncDomain {
           await _reconcileSourceFolders(localId);
         }
       }
+      // A late create after a tombstone may supply missing authorization
+      // provenance, even though its subscription is never materialized.
+      if(includesAliases) await _revisitSourceItems(event.entityId);
       return;
     }
     final url = fields['url'];
@@ -926,15 +985,7 @@ class PublicSyncDomain {
       [event.entityId,localId]);
     await _reconcile(localId);
     await _reconcileSourceFolders(localId);
-    if (includesContent) {
-      final pending = await db.customSelect(
-        "SELECT DISTINCT entity_id FROM sync_field_versions WHERE entity_type='feedItemSource' AND entity_id LIKE ?",
-        variables:[Variable<String>('%:'+event.entityId)]).get();
-      for (final relation in pending) {
-        final key = relation.read<String>('entity_id');
-        await _materializeItem(key.substring(0,key.lastIndexOf(':')));
-      }
-    }
+    await _revisitSourceItems(event.entityId);
   }
 
   /// Independent additions of the same URL can have different instance IDs.

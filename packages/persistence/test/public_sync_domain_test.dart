@@ -280,4 +280,54 @@ void main() {
         fetchedAt:date,url:alias)]));
     expect((await b.watchFeedWindow(query).first).rows,hasLength(2));
   });
+
+  test('V6 concurrent delete and save recover saved orphan, including reversed writer delivery', () async {
+    final a=ReaderDatabase(NativeDatabase.memory());
+    final b=ReaderDatabase(NativeDatabase.memory());
+    final c=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(a.close);
+    addTearDown(b.close);
+    addTearDown(c.close);
+    final source=Uri.parse('https://public.test/rss');
+    final url=Uri.parse('https://public.test/article');
+    final id=stableArticleId(source,'1',url);
+    final date=DateTime.utc(2026,12,8);
+    await a.storePage(source,FeedPage(title:'Public',sourceType:SourceType.rss,items:[
+      FeedItem(id:id,externalId:'1',title:'Fixture',kind:ContentKind.article,
+        fetchedAt:date,url:url,feedContent:'Recoverable public content'),
+    ]));
+    final da=await PublicSyncDomain.attach(a,'fixture',joining:false,approvedSourceIds:{source.toString()});
+    final db=await PublicSyncDomain.attach(b,'fixture',joining:true,approvedSourceIds:{});
+    final dc=await PublicSyncDomain.attach(c,'fixture',joining:true,approvedSourceIds:{});
+    final remote=MemoryStorage();
+    SyncExchange exchange(PublicSyncDomain d,MemoryStorage storage)=>SyncExchange(
+      journal:d.journal,storage:storage,workspace:d.workspace,writer:d.writer,
+      permitted:d.permitted,materialize:d.materialize,active:()=>true);
+    await exchange(da,remote).run();
+    await exchange(db,remote).run();
+    await b.removeSubscription(source.toString(),keepItems:false);
+    expect(await b.watchEntries().first,isEmpty);
+    await a.setSaved(id,true);
+    await exchange(da,remote).run();
+    await exchange(db,remote).run();
+    expect(await b.getSubscriptions(),isEmpty);
+    expect((await b.watchEntries().first).single.id,id);
+    expect((await b.watchStates().first).single.saved,isTrue);
+    await exchange(da,remote).run();
+    expect(await a.getSubscriptions(),isEmpty);
+    expect((await a.watchStates().first).single.saved,isTrue);
+    final reversed=MemoryStorage();
+    reversed.files..clear()..addEntries(remote.files.entries.toList().reversed);
+    // Writer B's tombstone is listed before writer A's create and save.
+    await exchange(dc,reversed).run();
+    expect(await c.getSubscriptions(),isEmpty);
+    expect((await c.watchEntries().first).single.id,id);
+    expect((await c.watchStates().first).single.saved,isTrue);
+    expect((await c.watchEntries().first).single.feedContent,contains('Recoverable public content'));
+    await c.setSaved(id,false);
+    await exchange(dc,reversed).run();
+    await exchange(da,reversed).run();
+    expect((await a.watchStates().first).single.saved,isFalse);
+    expect(await a.getSubscriptions(),isEmpty);
+  });
 }
