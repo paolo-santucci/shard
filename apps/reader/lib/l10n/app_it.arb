@@ -71,5 +71,18 @@
   "invalidTemplate": "Template non valido. Nessun template salvato.",
   "@templateHelp": {
     "description": "Template help; literal braces"
-  }
+  },
+  "advancedRefresh": "Aggiornamento avanzato",
+  "rssMinutes": "Intervallo minimo RSS (minuti)",
+  "youtubeMinutes": "Intervallo minimo YouTube (minuti)",
+  "rssConcurrency": "Concorrenza RSS (max 8)",
+  "youtubeConcurrency": "Concorrenza YouTube (max 4)",
+  "perHost": "RSS per host (max 2)",
+  "storageSettings": "Archiviazione locale",
+  "cacheUsage": "Spazio cache immagini",
+  "cacheLimit": "Limite cache immagini in MB",
+  "clearCache": "Svuota cache immagini",
+  "runRetention": "Applica conservazione",
+  "optimizeDatabase": "Ottimizza database",
+  "quickExport": "Esporta testo rapidamente"
 }

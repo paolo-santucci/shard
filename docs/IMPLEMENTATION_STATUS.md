@@ -55,3 +55,7 @@ Corrected the public YouTube Atom endpoint to /feeds/videos.xml (legacy recognit
 ## Offline recovery adapter
 
 Added Python 3 standard-library CLI for consistent SQLite ZIP backup, verified restore with pre-restore recovery ZIP, disconnected sync identity, advisory installation lock and versioned public subscription JSON export. Backup tests are part of CI. Restore currently accepts matching schema v3 only; GUI controls, JSON import, and crash/concurrency validation are still open. No user test requested.
+
+## Bounded foreground refresh and local storage controls
+
+Added a concurrent refresh scheduler (global, provider and RSS-host limits), explicit cancellation of in-flight jobs, progress counters, configurable minima/limits, and a guard against refreshing a subscription removed while its request was in flight. Storage controls expose cache size, configurable limit, clearing, retention and PRAGMA optimize. Quick text export respects templates, tags, preferences and collision policy. Ctrl+R triggers manual refresh. Cache initialization occurs at startup. CI pending; scroll anchoring, reconnect hints, full diagnostics and integrated domain sync remain open.

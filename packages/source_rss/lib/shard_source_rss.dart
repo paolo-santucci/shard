@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpDate;
+import 'dart:io' show HttpDate, HttpException;
 import 'dart:math';
 
 import 'package:dio/dio.dart';
@@ -397,6 +397,8 @@ DateTime? parseRetryAfter(String? value, DateTime now) {
     final date = HttpDate.parse(value).toUtc();
     return date.isAfter(now) ? date : now.toUtc();
   } on FormatException {
+    return null;
+  } on HttpException {
     return null;
   }
 }

@@ -71,5 +71,18 @@
   "invalidTemplate": "Invalid template. Nothing was saved.",
   "@templateHelp": {
     "description": "Template help; literal braces"
-  }
+  },
+  "advancedRefresh": "Advanced refresh",
+  "rssMinutes": "RSS minimum interval (minutes)",
+  "youtubeMinutes": "YouTube minimum interval (minutes)",
+  "rssConcurrency": "RSS concurrency (max 8)",
+  "youtubeConcurrency": "YouTube concurrency (max 4)",
+  "perHost": "RSS per host (max 2)",
+  "storageSettings": "Local storage",
+  "cacheUsage": "Image cache usage",
+  "cacheLimit": "Image cache limit in MB",
+  "clearCache": "Clear image cache",
+  "runRetention": "Run retention cleanup",
+  "optimizeDatabase": "Optimize database",
+  "quickExport": "Quick text export"
 }

@@ -4,8 +4,10 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shard_core/refresh_scheduler.dart';
 import 'package:shard_core/shard_core.dart' show webUri, SourceFailure, FailureType;
 import 'package:shard_persistence/shard_persistence.dart';
 import 'package:shard_content_processing/shard_content_processing.dart' show extractArticle, formatFeedContent;
@@ -65,6 +67,9 @@ Future<void> main() async {
   final db = ReaderDatabase.open(File(
     directory.path + Platform.pathSeparator + 'shard.sqlite',
   ));
+  final cache = await articleMediaCache();
+  final cacheMb = int.tryParse(await db.getSetting('cache_limit_mb') ?? '') ?? 500;
+  await cache.setLimit(cacheMb.clamp(0, 10000) * 1000000);
   runApp(ProviderScope(
     overrides: [databaseProvider.overrideWithValue(db)],
     child: const ShardApp(),
@@ -103,7 +108,9 @@ class ReaderScreen extends ConsumerStatefulWidget {
 class _ReaderScreenState extends ConsumerState<ReaderScreen>
     with WidgetsBindingObserver {
   final _client = PublicFeedClient();
-  CancelToken? _request;
+  final _requests = <CancelToken>{};
+  int _refreshTotal = 0;
+  int _refreshDone = 0;
   CancelToken? _articleRequest;
   DateTime? _hiddenAt;
   String _query = '';
@@ -135,7 +142,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (!_active) {
       _hiddenAt ??= DateTime.now();
       _cancelled = true;
-      _request?.cancel();
+      for (final token in _requests) { token.cancel(); }
       _articleRequest?.cancel();
     } else if (state == AppLifecycleState.resumed && _hiddenAt != null) {
       final elapsed = DateTime.now().difference(_hiddenAt!);
@@ -147,7 +154,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _request?.cancel();
+    for (final token in _requests) { token.cancel(); }
     _articleRequest?.cancel();
     _client.close();
     super.dispose();
@@ -199,8 +206,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final sources = await db.getSubscriptions();
       if (!mounted || !_active) return;
       final now = DateTime.now().toUtc();
+      final rssMinutes = await _settingLimit(db, 'rss_minutes', 5, 1440);
+      final youtubeMinutes = await _settingLimit(db, 'youtube_minutes', 10, 1440);
       final due = sources.where((s) {
-        final minimum = Duration(minutes: s.sourceType == 'youtube' ? 10 : 5);
+        final minimum = Duration(minutes: s.sourceType == 'youtube' ? youtubeMinutes : rssMinutes);
         return s.enabled && (s.lastRefresh == null ||
           now.difference(s.lastRefresh!) >= minimum);
       }).map((s) => Uri.parse(s.url)).toList();
@@ -219,50 +228,78 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final labels = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
     _cancelled = false;
-    setState(() => _refreshing = true);
+    setState(() {
+      _refreshing = true;
+      _refreshTotal = urls.toSet().length;
+      _refreshDone = 0;
+    });
+    var failures = 0;
+    bool active() => mounted && _active && !_cancelled;
     try {
-      final previous = {for (final s in await db.getSubscriptions()) s.url: s};
-      for (final uri in urls.toSet()) {
-        if (!_active || !mounted || _cancelled) break;
-        final subscription = previous[uri.toString()];
-        final now = DateTime.now().toUtc();
-        if (subscription?.blockedUntil != null &&
-            now.isBefore(subscription!.blockedUntil!)) continue;
-        final token = CancelToken();
-        _request = token;
-        try {
-          final result = await _client.fetchConditional(
-            uri, token,
-            etag: subscription?.etag,
-            lastModified: subscription?.lastModified,
-            discover: discover && subscription == null,
-          );
-          if (!_active || token.isCancelled) continue;
-          if (result.page != null) {
-            await db.storePage(
-              subscription == null ? result.uri : uri, result.page!,
-              etag: result.etag, lastModified: result.lastModified,
-            );
-          } else if (subscription != null) {
-            await db.markRefreshed(subscription.id);
-          }
-        } on SourceFailure catch (failure) {
-          if (subscription != null && !token.isCancelled) {
-            final until = failure.retryAfter ??
-                (failure.type == FailureType.accessDenied ||
-                 failure.type == FailureType.resourceNotFound
-                    ? now.add(const Duration(hours: 1)) : null);
-            if (until != null) await db.blockSource(subscription.id, until);
-          }
-          if (!token.isCancelled) _message(labels.refreshFailed);
-        } catch (_) {
-          if (!token.isCancelled) _message(labels.refreshFailed);
-        }
-      }
+      final previous = {for (final source in await db.getSubscriptions()) source.url: source};
+      final scheduler = RefreshScheduler(
+        rssLimit: await _settingLimit(db, 'rss_concurrency', 8, 8),
+        youtubeLimit: await _settingLimit(db, 'youtube_concurrency', 4, 4),
+        perRssHost: await _settingLimit(db, 'rss_per_host', 2, 2),
+      );
+      await scheduler.run([
+        for (final uri in urls.toSet())
+          RefreshJob(uri,
+            previous[uri.toString()]?.sourceType == 'youtube' ||
+                uri.host == 'www.youtube.com'
+                ? RefreshProvider.youtube : RefreshProvider.rss,
+            () async {
+              final subscription = previous[uri.toString()];
+              final now = DateTime.now().toUtc();
+              final token = CancelToken();
+              _requests.add(token);
+              try {
+                if (!active() || (subscription?.blockedUntil != null &&
+                    now.isBefore(subscription!.blockedUntil!))) return;
+                final result = await _client.fetchConditional(
+                  uri, token,
+                  etag: subscription?.etag,
+                  lastModified: subscription?.lastModified,
+                  discover: discover && subscription == null,
+                );
+                if (!active() || token.isCancelled) return;
+                if (result.page != null) {
+                  await db.storePage(
+                    subscription == null ? result.uri : uri, result.page!,
+                    etag: result.etag, lastModified: result.lastModified,
+                    expectedExistingId: subscription?.id,
+                  );
+                } else if (subscription != null) {
+                  await db.markRefreshed(subscription.id);
+                }
+              } on SourceFailure catch (failure) {
+                if (subscription != null && active()) {
+                  final until = failure.retryAfter ??
+                      (failure.type == FailureType.accessDenied ||
+                       failure.type == FailureType.resourceNotFound
+                          ? now.add(const Duration(hours: 1)) : null);
+                  if (until != null) await db.blockSource(subscription.id, until);
+                }
+                if (active()) failures++;
+              } catch (_) {
+                if (active()) failures++;
+              } finally {
+                _requests.remove(token);
+                if (mounted) setState(() => _refreshDone++);
+              }
+            }),
+      ], active: active, onError: (_, _) { failures++; });
+      if (failures > 0 && active()) _message(labels.refreshFailed);
+    } catch (_) {
+      if (active()) _message(labels.refreshFailed);
     } finally {
-      _request = null;
       if (mounted) setState(() => _refreshing = false);
     }
+  }
+
+  Future<int> _settingLimit(ReaderDatabase db, String key, int fallback, int ceiling) async {
+    final configured = int.tryParse(await db.getSetting(key) ?? '');
+    return configured == null ? fallback : configured.clamp(1, ceiling);
   }
 
   Future<void> _open(FeedEntry entry) async {
@@ -496,6 +533,104 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
+  Future<void> _storageSettings() async {
+    final db = ref.read(databaseProvider);
+    final labels = AppLocalizations.of(context)!;
+    final cache = await articleMediaCache();
+    final bytes = await cache.usage();
+    var mb = (cache.limitBytes ~/ 1000000).toString();
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(labels.storageSettings),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(labels.cacheUsage + ': ' + (bytes / 1000000).toStringAsFixed(1) + ' MB'),
+            TextFormField(initialValue: mb, keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: labels.cacheLimit),
+              onChanged: (v) => mb = v),
+            TextButton(onPressed: () => Navigator.pop(context, 'clear'), child: Text(labels.clearCache)),
+            TextButton(onPressed: () => Navigator.pop(context, 'retention'), child: Text(labels.runRetention)),
+            TextButton(onPressed: () => Navigator.pop(context, 'optimize'), child: Text(labels.optimizeDatabase)),
+          ],
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(labels.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, 'save'), child: Text(labels.confirm)),
+        ],
+      ),
+    );
+    if (action == null || !mounted) return;
+    await _write(() async {
+      if (action == 'clear') {
+        await cache.clear();
+      } else if (action == 'retention') {
+        final days = int.tryParse(await db.getSetting('retention_days') ?? '') ?? 90;
+        await db.applyConfiguredRetention(DateTime.now().toUtc(), days);
+      } else if (action == 'optimize') {
+        await db.customStatement('PRAGMA optimize');
+      } else {
+        final size = int.tryParse(mb);
+        if (size == null || size < 0 || size > 10000) {
+          if (mounted) _message(labels.settingsInvalid);
+          return;
+        }
+        await cache.setLimit(size * 1000000);
+        await db.setSetting('cache_limit_mb', size.toString());
+      }
+    });
+  }
+
+  Future<void> _advancedSettings() async {
+    final db = ref.read(databaseProvider);
+    final labels = AppLocalizations.of(context)!;
+    final options = <String, (String, int, int)>{
+      'rss_minutes': (labels.rssMinutes, 5, 1440),
+      'youtube_minutes': (labels.youtubeMinutes, 10, 1440),
+      'rss_concurrency': (labels.rssConcurrency, 8, 8),
+      'youtube_concurrency': (labels.youtubeConcurrency, 4, 4),
+      'rss_per_host': (labels.perHost, 2, 2),
+    };
+    final values = <String, String>{};
+    for (final option in options.entries) {
+      values[option.key] = await db.getSetting(option.key) ?? option.value.$2.toString();
+    }
+    if (!mounted) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(labels.advancedRefresh),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final option in options.entries)
+              TextFormField(initialValue: values[option.key],
+                decoration: InputDecoration(labelText: option.value.$1),
+                keyboardType: TextInputType.number,
+                onChanged: (v) => values[option.key] = v),
+          ],
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.confirm)),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    for (final entry in options.entries) {
+      final n = int.tryParse(values[entry.key] ?? '');
+      if (n == null || n < 1 || n > entry.value.$3) {
+        _message(labels.settingsInvalid);
+        return;
+      }
+    }
+    await _write(() async {
+      for (final entry in values.entries) {
+        await db.setSetting(entry.key, entry.value);
+      }
+    });
+  }
+
   Future<void> _settings() async {
     final labels = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
@@ -511,6 +646,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             TextButton(onPressed: () async { await _templates(); }, child: Text(labels.templates)),
+            TextButton(onPressed: _advancedSettings, child: Text(labels.advancedRefresh)),
+            TextButton(onPressed: _storageSettings, child: Text(labels.storageSettings)),
             TextFormField(initialValue: path,
               decoration: InputDecoration(labelText: labels.vaultPath),
               onChanged: (v) => path = v),
@@ -543,7 +680,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     });
   }
 
-  Future<void> _export(FeedEntry entry, String sourceName) async {
+  Future<void> _export(FeedEntry entry, String sourceName, {bool quick = false}) async {
     if (_exporting) return;
     final labels = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
@@ -577,7 +714,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       var openAfter = (await db.getSetting('export_open_after')) == 'true';
       if (!mounted) return;
       var title = entry.title;
-      final accepted = await showDialog<bool>(
+      final accepted = quick ? true : await showDialog<bool>(
         context: context,
         builder: (context) => StatefulBuilder(
           builder: (context, update) => AlertDialog(
@@ -901,6 +1038,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               onPressed: _exporting ? null : () => _export(selectedEntry, sourceName),
               child: Text(labels.export),
             ),
+            TextButton(onPressed: _exporting ? null : () => _export(selectedEntry, sourceName, quick: true), child: Text(labels.quickExport)),
             if (state?.exported == true) const Icon(Icons.file_present),
           ]),
           if (_articleLoading) const LinearProgressIndicator(),
@@ -922,7 +1060,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
     }
 
-    return Scaffold(
+    return CallbackShortcuts(bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyR, control: true): () {
+        if (!_refreshing) unawaited(_refresh(subscriptions.where((s) => s.enabled).map((s) => Uri.parse(s.url)).toList()));
+      },
+    }, child: Focus(autofocus: true, child: Scaffold(
       appBar: AppBar(
         title: Text(labels.appTitle),
         actions: [
@@ -936,7 +1078,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               tooltip: labels.cancel,
               onPressed: () {
                 _cancelled = true;
-                _request?.cancel();
+                for (final token in _requests) { token.cancel(); }
               },
               icon: const Icon(Icons.close),
             ),
@@ -963,7 +1105,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 preferredSize: const Size.fromHeight(4),
                 child: Semantics(
                   label: labels.loading,
-                  child: const LinearProgressIndicator(),
+                  child: LinearProgressIndicator(value: _refreshTotal == 0 ? null : _refreshDone / _refreshTotal),
                 ),
               )
             : null,
@@ -1003,6 +1145,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           );
         },
       ),
-    );
+    )));
   }
 }

@@ -17,3 +17,6 @@ apps/reader/linux/
 *.zip
 .idea/
 .vscode/
+
+__pycache__/
+*.pyc

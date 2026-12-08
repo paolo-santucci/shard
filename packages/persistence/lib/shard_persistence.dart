@@ -177,11 +177,13 @@ class ReaderDatabase extends _$ReaderDatabase {
   Future<void> storePage(Uri url, FeedPage page, {
     String? etag,
     String? lastModified,
+    String? expectedExistingId,
   }) => transaction(() async {
     // Bootstrap identity is exact URL only; instance UUIDs, aliases and
     // transactional outbox must be introduced before enabling synchronization.
     final id = url.removeFragment().toString();
     final previous = await (select(subscriptions)..where((t) => t.id.equals(id))).getSingleOrNull();
+    if (expectedExistingId != null && previous?.id != expectedExistingId) return;
     await into(subscriptions).insertOnConflictUpdate(
       SubscriptionsCompanion.insert(
         id: id,

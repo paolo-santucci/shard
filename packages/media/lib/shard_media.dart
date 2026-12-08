@@ -182,6 +182,12 @@ class MediaCache {
   Future<int> usage() => _locked(() async =>
     (await _files()).fold<int>(0,(n,f)=>n+f.$2.size));
 
+  Future<void> setLimit(int bytes) => _locked(() async {
+    if (bytes < 0) throw ArgumentError('Negative cache limit');
+    limitBytes = bytes;
+    await _prune();
+  });
+
   Future<void> clear() => _locked(() async {
     for(final f in await _files()) {await f.$1.delete();}
   });
