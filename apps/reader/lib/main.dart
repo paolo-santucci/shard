@@ -23,6 +23,7 @@ import 'cached_article_image.dart';
 import 'sync_controller.dart';
 import 'diagnostics.dart';
 import 'recovery.dart';
+import 'view_preferences.dart';
 import 'package:shard_persistence/public_sync_domain.dart';
 
 final diagnosticsProvider = Provider<DiagnosticLog?>((ref) => null);
@@ -89,12 +90,15 @@ Future<void> main() async {
   ));
 }
 
-class ShardApp extends StatelessWidget {
+final themeModeProvider = StateProvider<ThemeMode>((ref)=>ThemeMode.system);
+
+class ShardApp extends ConsumerWidget {
   const ShardApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp(
+      themeMode: ref.watch(themeModeProvider),
       title: 'Shard',
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -128,6 +132,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   int _refreshDone = 0;
   final _sourceStatus = <String, (DiagnosticEvent, FailureType?)>{};
   final _searchFocus = FocusNode();
+  final _listFocus = FocusNode();
+  final _listScroll = ScrollController();
+  final _feedOrder = FeedOrder();
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+  HomeView _home = HomeView.all;
+  ListMode _listMode = ListMode.automatic;
+  bool _acceptNew = false;
+  bool _navigationVisible = true;
+  bool _fullDetail = false;
+  double _navigationWidth = 220;
+  double _listWidth = 320;
+  String? _lastView;
   CancelToken? _articleRequest;
   DateTime? _hiddenAt;
   String _query = '';
@@ -147,6 +163,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _listScroll.addListener(_listScrolled);
     _sync = SyncController(ref.read(databaseProvider), (status) {
       if (mounted) {
         setState(() => _syncStatus = status);
@@ -171,8 +188,38 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final labels = AppLocalizations.of(context)!;
       _message(recovery == RecoveryStartup.restored ? labels.recoveryRestored : labels.recoveryFailed);
     }
+    await _loadViewPreferences();
     await _sync.initialize();
     if (mounted) await _autoRefresh();
+  }
+
+  Future<void> _loadViewPreferences() async {
+    final db = ref.read(databaseProvider);
+    final home = enumPreference(HomeView.values,await db.getSetting('home_view'),HomeView.all);
+    final mode = enumPreference(ListMode.values,await db.getSetting('list_mode'),ListMode.automatic);
+    final theme = enumPreference(ThemeMode.values,await db.getSetting('theme_mode'),ThemeMode.system);
+    if (!mounted) return;
+    ref.read(themeModeProvider.notifier).state = theme;
+    setState(() {
+      _home = home;
+      _listMode = mode;
+      _filter = home == HomeView.unread ? FeedFilter.unread : home == HomeView.saved ? FeedFilter.saved : FeedFilter.all;
+      _sourceType = {HomeView.rss,HomeView.youtube,HomeView.instagram}.contains(home) ? home.name : null;
+    });
+  }
+
+  void _listScrolled() {
+    if (mounted && _listScroll.hasClients && _listScroll.offset < 1 && _feedOrder.pending > 0) {
+      setState(()=>_acceptNew=true);
+    }
+  }
+
+  void _toggleNavigation() {
+    if (MediaQuery.sizeOf(context).width < 1200) {
+      _scaffoldKey.currentState?.openDrawer();
+    } else {
+      setState(()=>_navigationVisible=!_navigationVisible);
+    }
   }
 
   @override
@@ -200,6 +247,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _client.close();
     _sync.dispose();
     _searchFocus.dispose();
+    _listFocus.dispose();
+    _listScroll.dispose();
     super.dispose();
   }
 
@@ -993,6 +1042,72 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     });
   }
 
+  Future<void> _viewSettings() async {
+    final labels = AppLocalizations.of(context)!;
+    final db = ref.read(databaseProvider);
+    var home = _home;
+    var mode = _listMode;
+    var theme = ref.read(themeModeProvider);
+    final accepted = await showDialog<bool>(
+      context:context,
+      builder:(context)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
+        title:Text(labels.viewSettings),
+        content:Column(mainAxisSize:MainAxisSize.min,children:[
+          DropdownButtonFormField<HomeView>(
+            initialValue:home,decoration:InputDecoration(labelText:labels.homeView),
+            items:[for(final value in HomeView.values) DropdownMenuItem(value:value,
+              child:Text(switch(value){
+                HomeView.all=>labels.all,
+                HomeView.rss=>'RSS / Atom',
+                HomeView.youtube=>'YouTube',
+                HomeView.instagram=>'Instagram',
+                HomeView.unread=>labels.unread,
+                HomeView.saved=>labels.saved,
+              }))],
+            onChanged:(v)=>update(()=>home=v??HomeView.all),
+          ),
+          DropdownButtonFormField<ListMode>(
+            initialValue:mode,decoration:InputDecoration(labelText:labels.listMode),
+            items:[for(final value in ListMode.values) DropdownMenuItem(value:value,
+              child:Text(switch(value){
+                ListMode.automatic=>labels.automatic,
+                ListMode.compact=>labels.compact,
+                ListMode.cards=>labels.cards,
+              }))],
+            onChanged:(v)=>update(()=>mode=v??ListMode.automatic),
+          ),
+          DropdownButtonFormField<ThemeMode>(
+            initialValue:theme,decoration:InputDecoration(labelText:labels.themeMode),
+            items:[for(final value in ThemeMode.values) DropdownMenuItem(value:value,
+              child:Text(switch(value){
+                ThemeMode.system=>labels.automatic,
+                ThemeMode.light=>labels.light,
+                ThemeMode.dark=>labels.dark,
+              }))],
+            onChanged:(v)=>update(()=>theme=v??ThemeMode.system),
+          ),
+        ]),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(context,false),child:Text(labels.cancel)),
+          FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text(labels.confirm)),
+        ],
+      )),
+    );
+    if (accepted!=true || !mounted) return;
+    await _write(() async {
+      await db.setSetting('home_view',home.name);
+      await db.setSetting('list_mode',mode.name);
+      await db.setSetting('theme_mode',theme.name);
+      if (!mounted) return;
+      ref.read(themeModeProvider.notifier).state=theme;
+      setState(() {
+        _home=home;
+        _listMode=mode;
+        _acceptNew=true;
+      });
+    });
+  }
+
   Future<void> _settings() async {
     final labels = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
@@ -1004,9 +1119,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       context: context,
       builder: (context) => AlertDialog(
         title: Text(labels.settings),
-        content: Column(
+        content: SingleChildScrollView(child:Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            TextButton(onPressed:_viewSettings,child:Text(labels.viewSettings)),
             TextButton(onPressed: () async { await _templates(); }, child: Text(labels.templates)),
             TextButton(onPressed: _advancedSettings, child: Text(labels.advancedRefresh)),
             TextButton(onPressed: _storageSettings, child: Text(labels.storageSettings)),
@@ -1023,7 +1139,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               decoration: InputDecoration(labelText: labels.retention),
               onChanged: (v) => retention = v),
           ],
-        ),
+        )),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.cancel)),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.confirm)),
@@ -1271,6 +1387,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               _filter = FeedFilter.all; _selectedId = null;
             }),
           ),
+        ListTile(title:Text(labels.stories),selected:_sourceType=='stories',onTap:()=>setState((){
+          _sourceType='stories';_sourceId=null;_folderId=null;_filter=FeedFilter.all;_selectedId=null;
+        })),
         const Divider(),
         ListTile(title: Text(labels.folders), trailing: IconButton(
           tooltip: labels.newFolder, onPressed: _addFolder, icon: const Icon(Icons.create_new_folder_outlined),
@@ -1327,6 +1446,40 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       ],
     );
 
+    final cards = _listMode == ListMode.cards ||
+        (_listMode == ListMode.automatic && {'youtube','instagram'}.contains(_sourceType ??
+          subscriptions.where((s)=>s.id==_sourceId).firstOrNull?.sourceType));
+    final extent = cards ? 146.0 : 80.0;
+    final view = [_filter.name,_sourceType,_sourceId,_folderId,_query,cards].join('|');
+    final changedView = _lastView != view;
+    _lastView = view;
+    final acceptNew = _acceptNew || changedView || !_listScroll.hasClients || _listScroll.offset < extent;
+    _acceptNew = false;
+    final itemsById = {for(final entry in filtered) entry.id:entry};
+    final displayed = _feedOrder.update(view,filtered.map((e)=>e.id).toList(),acceptNew:acceptNew)
+        .map((id)=>itemsById[id]!).toList();
+    if (changedView) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _listScroll.hasClients) _listScroll.jumpTo(0);
+      });
+    }
+
+    void navigate(int direction) {
+      if (displayed.isEmpty) return;
+      final index = displayed.indexWhere((e)=>e.id==_selectedId);
+      final next = (index < 0 ? 0 : index+direction).clamp(0,displayed.length-1);
+      final entry = displayed[next];
+      unawaited(_open(entry));
+      if (_listScroll.hasClients) {
+        final start = next*extent;
+        final end = start+extent;
+        final position = _listScroll.position;
+        if (start < position.pixels || end > position.pixels+position.viewportDimension) {
+          _listScroll.jumpTo(start.clamp(0.0,position.maxScrollExtent));
+        }
+      }
+    }
+
     Widget listing() {
       if (entries.isLoading) {
         return const Center(child: CircularProgressIndicator());
@@ -1336,29 +1489,48 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       }
       if (search?.isLoading == true) return const Center(child: CircularProgressIndicator());
       if (search?.hasError == true) return Center(child: Text(labels.refreshFailed));
+      if (_sourceType=='stories') return Center(child:Text(labels.storiesUnavailable));
       if (filtered.isEmpty) return Center(child: Text(_sourceType == 'instagram' || subscriptions.any((s) => s.id == _sourceId && s.sourceType == 'instagram') ? labels.instagramManual : labels.empty));
-      return ListView.builder(
-        itemCount: filtered.length,
+      return CallbackShortcuts(bindings:{
+        const SingleActivator(LogicalKeyboardKey.keyJ):()=>navigate(1),
+        const SingleActivator(LogicalKeyboardKey.keyK):()=>navigate(-1),
+        const SingleActivator(LogicalKeyboardKey.enter):()=>navigate(0),
+        const SingleActivator(LogicalKeyboardKey.keyM):(){if(selectedEntry!=null) unawaited(_write(()=>db.setRead(selectedEntry.id,byId[selectedEntry.id]?.isRead!=true)));},
+        const SingleActivator(LogicalKeyboardKey.keyS):(){if(selectedEntry!=null) unawaited(_write(()=>db.setSaved(selectedEntry.id,byId[selectedEntry.id]?.saved!=true)));},
+      },child:Focus(focusNode:_listFocus,child:Column(children:[
+        if (_feedOrder.pending>0) TextButton.icon(onPressed:()=>setState(()=>_acceptNew=true),icon:const Icon(Icons.arrow_upward),label:Text(labels.newItems+' (${_feedOrder.pending})')),
+        Expanded(child:ListView.builder(
+        controller:_listScroll,
+        itemExtent:extent,
+        itemCount: displayed.length,
         itemBuilder: (context, index) {
-          final entry = filtered[index];
-          return ListTile(
+          final entry = displayed[index];
+          final state=byId[entry.id];
+          final date=entry.publishedAt??entry.fetchedAt;
+          final dateLabel=MaterialLocalizations.of(context).formatShortDate(date.toLocal());
+          final tile=ListTile(
+            key:ValueKey(entry.id),
             selected: entry.id == _selectedId,
             leading: Icon(entry.kind == 'video'
                 ? Icons.play_circle_outline
                 : Icons.article_outlined),
-            title: Text(entry.title,
+            title: Text(entry.title,maxLines:cards?3:2,overflow:TextOverflow.ellipsis,
                 style: TextStyle(
                   fontWeight: byId[entry.id]?.isRead == true
                       ? FontWeight.normal
                       : FontWeight.bold,
                 )),
-            trailing: byId[entry.id]?.saved == true
-                ? const Icon(Icons.bookmark)
-                : null,
-            onTap: () => _open(entry),
+            subtitle:Text(dateLabel,maxLines:1),
+            trailing: Row(mainAxisSize:MainAxisSize.min,children:[
+              if(state?.saved==true) const Icon(Icons.bookmark,size:18),
+              if(state?.exported==true) const Icon(Icons.file_present,size:18),
+            ]),
+            onTap: () { _listFocus.requestFocus(); unawaited(_open(entry)); },
           );
+          if (!cards) return tile;
+          return Card(key:ValueKey('card:'+entry.id),margin:const EdgeInsets.symmetric(horizontal:8,vertical:5),child:Center(child:tile));
         },
-      );
+      ))])));
     }
 
     Widget detail() {
@@ -1433,7 +1605,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
     }
 
+    Widget handle(void Function(double) resize)=>MouseRegion(cursor:SystemMouseCursors.resizeColumn,child:GestureDetector(
+      behavior:HitTestBehavior.opaque,onHorizontalDragUpdate:(event)=>resize(event.delta.dx),
+      child:const SizedBox(width:8,child:VerticalDivider(width:8)),
+    ));
+
     return CallbackShortcuts(bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyB,control:true):_toggleNavigation,
+      const SingleActivator(LogicalKeyboardKey.f11):(){if(selectedEntry!=null) setState(()=>_fullDetail=!_fullDetail);},
+      const SingleActivator(LogicalKeyboardKey.escape):(){if(_fullDetail || _selectedId!=null) setState(()=>{_fullDetail=false,_selectedId=null});},
       const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
       const SingleActivator(LogicalKeyboardKey.keyN, control: true): () { if (!_refreshing) unawaited(_add()); },
       const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
@@ -1447,10 +1627,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         if (!_refreshing) unawaited(_refresh(subscriptions.where((s) => s.enabled).map((s) => Uri.parse(s.url)).toList()));
       },
     }, child: Focus(autofocus: true, child: Scaffold(
+      key:_scaffoldKey,
       appBar: AppBar(
         title: Text(labels.appTitle),
         actions: [
-          SizedBox(width: 180, child: TextField(
+          if (MediaQuery.sizeOf(context).width>=1200) IconButton(onPressed:_toggleNavigation,tooltip:labels.toggleNavigation,icon:const Icon(Icons.view_sidebar)),
+          if(selectedEntry!=null) IconButton(onPressed:()=>setState(()=>_fullDetail=!_fullDetail),tooltip:labels.fullDetail,icon:Icon(_fullDetail?Icons.fullscreen_exit:Icons.fullscreen)),
+          SizedBox(width: MediaQuery.sizeOf(context).width<600?100:180, child: TextField(
             focusNode: _searchFocus,
             decoration: InputDecoration(hintText: labels.search, prefixIcon: const Icon(Icons.search)),
             onChanged: (value) => setState(() => _query = value),
@@ -1502,6 +1685,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           : null,
       body: LayoutBuilder(
         builder: (context, constraints) {
+          if (_fullDetail && selectedEntry!=null) return detail();
           if (constraints.maxWidth < 600) {
             return selectedEntry == null
                 ? listing()
@@ -1521,12 +1705,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           }
           return Row(
             children: [
-              if (constraints.maxWidth >= 1200) ...[
-                SizedBox(width: 220, child: navigation()),
-                const VerticalDivider(width: 1),
+              if (constraints.maxWidth >= 1200 && _navigationVisible) ...[
+                SizedBox(width: _navigationWidth.clamp(160.0,340.0), child: navigation()),
+                handle((delta)=>setState(()=>_navigationWidth=(_navigationWidth+delta).clamp(160.0,340.0))),
               ],
-              SizedBox(width: 320, child: listing()),
-              const VerticalDivider(width: 1),
+              SizedBox(width: _listWidth.clamp(220.0,constraints.maxWidth>=1200?540.0:constraints.maxWidth*0.55), child: listing()),
+              handle((delta)=>setState(()=>_listWidth=(_listWidth+delta).clamp(220.0,540.0))),
               Expanded(child: detail()),
             ],
           );

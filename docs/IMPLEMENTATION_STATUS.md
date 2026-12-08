@@ -96,3 +96,7 @@ Added explicitly shared folders, deterministic membership presence, deferred par
 ## Graphical local recovery
 
 DAT-08/09: storage settings now invoke consistent online SQLite backup and subscription JSON export with the bundled Python adapter. Restore explicitly validates/stages the selected ZIP, supports cancellation, and runs before database opening at the next startup under the offline lock. Retains a pre-restore ZIP, does not automatically retry interrupted processing. New Python fixtures cover staging, restart replacement, cancellation and invalid ZIP. Python 3 is an explicit Fedora runtime dependency. CI pending; real native graphical recovery and crash-injection validation still open.
+
+## Adaptive reader preferences
+
+UI-01–08: added persisted local home, compact/card/automatic modes and theme preferences, resizable desktop navigation/list panels, detail-only full screen, keyboard actions scoped to list focus, read/saved/export indicators, and new-item deferral while scrolled away from top. A distinct Stories section reports provider unavailability rather than fabricating data. Unit tests cover list deferral and preference parsing. CI pending; graphical scroll/resizing acceptance still open.

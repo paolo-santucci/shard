@@ -138,5 +138,19 @@
   "recoveryCancelled": "Ripristino preparato annullato.",
   "recoveryRestored": "Database ripristinato. Backup precedente conservato nella directory dati dell'app. Sincronizzazione disconnessa.",
   "recoverySaved": "Backup o elenco sottoscrizioni salvato.",
-  "recoveryFailed": "Ripristino o backup non riuscito o interrotto. I dati esistenti o la copia precedente sono conservati; verifica i file di recupero prima di riprovare."
+  "recoveryFailed": "Ripristino o backup non riuscito o interrotto. I dati esistenti o la copia precedente sono conservati; verifica i file di recupero prima di riprovare.",
+  "viewSettings": "Aspetto e navigazione",
+  "homeView": "Home al prossimo avvio",
+  "listMode": "Stile elenco",
+  "automatic": "Automatico / sistema",
+  "compact": "Compatto",
+  "cards": "Schede",
+  "themeMode": "Tema",
+  "light": "Chiaro",
+  "dark": "Scuro",
+  "newItems": "Mostra nuovi contenuti",
+  "toggleNavigation": "Mostra o nascondi navigazione",
+  "fullDetail": "Dettaglio a schermo intero",
+  "stories": "Storie",
+  "storiesUnavailable": "Acquisizione automatica delle storie non disponibile. Apri manualmente un profilo Instagram."
 }

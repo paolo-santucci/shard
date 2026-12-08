@@ -138,5 +138,19 @@
   "recoveryCancelled": "Staged restore cancelled.",
   "recoveryRestored": "Database restored. Previous backup retained in the application support directory. Sync is disconnected.",
   "recoverySaved": "Backup or subscription list saved.",
-  "recoveryFailed": "Recovery operation failed or was interrupted. Existing data or the pre-restore archive is retained; inspect recovery files before retrying."
+  "recoveryFailed": "Recovery operation failed or was interrupted. Existing data or the pre-restore archive is retained; inspect recovery files before retrying.",
+  "viewSettings": "Appearance and navigation",
+  "homeView": "Home on next start",
+  "listMode": "List style",
+  "automatic": "Automatic / system",
+  "compact": "Compact",
+  "cards": "Cards",
+  "themeMode": "Theme",
+  "light": "Light",
+  "dark": "Dark",
+  "newItems": "Show new items",
+  "toggleNavigation": "Toggle navigation",
+  "fullDetail": "Full-screen detail",
+  "stories": "Stories",
+  "storiesUnavailable": "Automatic story retrieval is unavailable. Open an Instagram profile manually."
 }
