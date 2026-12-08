@@ -26,6 +26,16 @@ CORE_TABLES = {
     "item_search_idx", "item_search_content", "item_search_docsize",
     "item_search_config",
 }
+# These are derived indexes, not logical schema objects. Match the exact
+# SQLite-stored DDL before excluding them from compatibility comparison.
+# Keep in step with ReaderDatabase._ensureReaderIndexes.
+READER_INDEXES = {
+    "reader_feed_chronology": ("feed_entries", "CREATE INDEX reader_feed_chronology ON feed_entries(COALESCE(published_at,fetched_at) DESC,id ASC)"),
+    "reader_alias_root": ("article_aliases", "CREATE INDEX reader_alias_root ON article_aliases(canonical_id,alias_id)"),
+    "reader_article_canonical": ("article_contents", "CREATE INDEX reader_article_canonical ON article_contents(canonical_url)"),
+    "reader_source_membership": ("feed_entry_sources", "CREATE INDEX reader_source_membership ON feed_entry_sources(subscription_id,item_id)"),
+    "reader_folder_membership": ("folder_subscriptions", "CREATE INDEX reader_folder_membership ON folder_subscriptions(subscription_id,folder_id)"),
+}
 SYNC_TABLES = {
     "sync_identity", "sync_events", "sync_checkpoints", "sync_staged_batches",
     "sync_field_versions", "sync_tombstones", "sync_source_links", "sync_blobs", "sync_materialized_content",
@@ -69,10 +79,15 @@ def schema(con, version=SCHEMA):
     for kind, name, table, sql in rows:
         if kind not in {"table", "index"} or table not in core | SYNC_TABLES:
             raise ValueError("Unknown schema object")
+        if name in READER_INDEXES:
+            expected_table, expected_sql = READER_INDEXES[name]
+            if kind != "index" or table != expected_table or sql != expected_sql:
+                raise ValueError("Invalid derived reader index")
         if kind == "table" and sql and "VIRTUAL TABLE" in sql.upper():
             if name != "item_search" or "USING FTS5(" not in sql.upper():
                 raise ValueError("Unexpected virtual table")
-    return [row for row in rows if row[2] not in SYNC_TABLES]
+    return [row for row in rows
+            if row[2] not in SYNC_TABLES and row[1] not in READER_INDEXES]
 
 
 def check_db(con, version=SCHEMA):
@@ -229,6 +244,10 @@ def restore(db, backup, previous):
                 recovered.execute("PRAGMA user_version=4")
                 recovered.commit()
                 validate_recovered(recovered, expected, SCHEMA)
+            # Rebuild missing derived indexes from trusted application DDL.
+            # Older v3/v4 archives do not need to contain them.
+            for _, ddl in READER_INDEXES.values():
+                recovered.execute(ddl.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1))
             # Archive retains the original journal for manual recovery. Never
             # activate the restored writer or replay its old sequence numbers.
             for table in sorted(SYNC_TABLES):

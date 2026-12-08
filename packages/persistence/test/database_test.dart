@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:shard_core/shard_core.dart' show FeedPage, FeedItem, SourceType, ContentKind, stableArticleId;
 import 'package:shard_persistence/shard_persistence.dart';
@@ -192,5 +193,29 @@ void main() {
     expect(await db.applyConfiguredRetention(DateTime.utc(2026,12,8),90),2);
     expect(await db.select(db.articleAliases).get(),isEmpty);
     expect((await db.watchEntries().first).single.id,id(foreign));
+  });
+
+  test('derived reader indexes are installed on existing v4 databases', () async {
+    final directory=await Directory.systemTemp.createTemp('reader-indexes-');
+    addTearDown(()=>directory.delete(recursive:true));
+    final file=File(directory.path+'/reader.sqlite');
+    final original=ReaderDatabase(NativeDatabase(file));
+    expect(await original.probeFts5(),isTrue);
+    await original.customStatement('DROP INDEX reader_feed_chronology');
+    await original.customStatement('DROP INDEX reader_alias_root');
+    await original.close();
+    final db=ReaderDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    expect(await db.probeFts5(),isTrue);
+    final plan=await db.customSelect('EXPLAIN QUERY PLAN SELECT f.id FROM feed_entries f '
+      'ORDER BY COALESCE(f.published_at,f.fetched_at) DESC,f.id ASC LIMIT 101').get();
+    final details=plan.map((r)=>r.read<String>('detail')).join('\n');
+    expect(details,contains('reader_feed_chronology'));
+    expect(details,isNot(contains('TEMP B-TREE')));
+    final indexes=await db.customSelect("SELECT name FROM sqlite_schema WHERE type='index' AND name LIKE 'reader_%'").get();
+    expect(indexes.map((r)=>r.read<String>('name')),containsAll([
+      'reader_feed_chronology','reader_alias_root','reader_article_canonical',
+      'reader_source_membership','reader_folder_membership',
+    ]));
   });
 }

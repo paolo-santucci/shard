@@ -29,6 +29,14 @@ class BackupTest(unittest.TestCase):
                     con.execute("CREATE TABLE folders(id TEXT PRIMARY KEY,name TEXT)")
                 elif table == "folder_subscriptions":
                     con.execute("CREATE TABLE folder_subscriptions(folder_id TEXT,subscription_id TEXT,PRIMARY KEY(folder_id,subscription_id))")
+                elif table == "feed_entries":
+                    con.execute("CREATE TABLE feed_entries(id TEXT PRIMARY KEY,published_at INTEGER,fetched_at INTEGER)")
+                elif table == "feed_entry_sources":
+                    con.execute("CREATE TABLE feed_entry_sources(item_id TEXT,subscription_id TEXT,PRIMARY KEY(item_id,subscription_id))")
+                elif table == "article_aliases":
+                    con.execute("CREATE TABLE article_aliases(alias_id TEXT PRIMARY KEY,canonical_id TEXT)")
+                elif table == "article_contents":
+                    con.execute("CREATE TABLE article_contents(item_id TEXT PRIMARY KEY,canonical_url TEXT)")
                 else:
                     con.execute("CREATE TABLE " + table + "(id TEXT PRIMARY KEY)")
             con.execute("CREATE VIRTUAL TABLE item_search USING fts5(body)")
@@ -164,6 +172,29 @@ class BackupTest(unittest.TestCase):
                 "SELECT name FROM sqlite_schema WHERE name='article_aliases'").fetchone())
             self.assertEqual(con.execute(
                 "SELECT value FROM local_settings WHERE key='vault_path'").fetchone(), ("original",))
+
+
+    def test_old_v4_backup_without_indexes_is_restorable(self):
+        archive = self.root / "old-v4.zip"
+        backup.snapshot(self.db, archive)
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            for _, ddl in backup.READER_INDEXES.values():
+                con.execute(ddl.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1))
+            con.commit()
+        backup.restore(self.db, archive, self.root / "previous.zip")
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            for name, (table, ddl) in backup.READER_INDEXES.items():
+                self.assertEqual(con.execute(
+                    "SELECT tbl_name,sql FROM sqlite_schema WHERE name=?", (name,)
+                ).fetchone(), (table, ddl))
+            backup.check_db(con)
+
+    def test_modified_derived_index_is_rejected(self):
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            con.execute("CREATE INDEX reader_feed_chronology ON feed_entries(id)")
+            con.commit()
+            with self.assertRaises(ValueError):
+                backup.check_db(con)
 
 
 if __name__ == "__main__":

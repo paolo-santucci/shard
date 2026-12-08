@@ -130,3 +130,7 @@ Connectivity follow-up: the first Fedora run 48074209981 passed bootstrap and pa
 ## Local canonical equivalence projection
 
 RSS-06/DAT-02: added schema v4 direct alias evidence and non-destructive local reader grouping, with independent same-origin canonical acquisition and identical extracts as a prerequisite. Source filters, FTS, detail, aggregate state and retention honor the group. Original IDs, export records and source links are preserved; enrolled WebDAV V1-V4 installations keep their existing per-item wire semantics. No remote alias convergence claimed. The backup adapter accepts matching v3 archives through additive staged migration. Added evidence rejection, both acquisition orders, grouping, state, retention and old-backup fixtures. See ADR-023; CI pending.
+
+## Indexed reader projection
+
+The prior 8fbc445 Fedora run (48101086873) passed all checks, but the synthetic reader window measured 259.092 ms against the 200 ms target. Added a matching SQLite chronological expression index and reverse lookup indexes without a schema/wire change. Local isolated SQL reproduction confirmed removal of the temporary sort (roughly 200 ms to 0.3 ms warm; not a Fedora reader measurement). Older v3/v4 archives remain compatible; known derived indexes are validated and reconstructed. Added reopen/query-plan and backup fixtures, and a second 100k benchmark with 1,000 alias pairs. See ADR-024. Fedora CI pending.

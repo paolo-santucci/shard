@@ -58,6 +58,34 @@ Future<void> main(List<String> args) async {
     final search=await timed(results,'fts100MatchesMs',()=>reopened.searchIds('quasar').first);
     if(search.length!=100) throw StateError('Unexpected search result count');
     await timed(results,'singleItemReindexMs',()=>reopened.reindexItem('fixture-1000'));
+    results['baselineDatabaseBytes']=await file.length();
+    // Measure a second scenario with 1,000 verified-equivalence rows near
+    // the head of the feed. Keep the original baseline above comparable.
+    await reopened.transaction(() async {
+      await reopened.customStatement('''
+        WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<999)
+        INSERT INTO article_contents(item_id,markdown,plain_text,canonical_url)
+        SELECT 'fixture-'||(100000-2*i),'fixture body','fixture body',
+          'https://fixture.invalid/'||(100000-2*i) FROM n
+        UNION ALL
+        SELECT 'fixture-'||(99999-2*i),'fixture body','fixture body',
+          'https://fixture.invalid/'||(100000-2*i) FROM n
+      ''');
+      await reopened.customStatement('''
+        WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<999)
+        INSERT INTO article_aliases(alias_id,canonical_id)
+        SELECT 'fixture-'||(99999-2*i),'fixture-'||(100000-2*i) FROM n
+      ''');
+    });
+    final grouped=await timed(results,'readerWindow100WithAliasesMs',()=>reopened.watchFeedWindow((
+      sourceId:null,folderId:null,sourceType:null,filter:'all',search:'',
+      hiddenShorts:'[]',limit:100,after:null,
+    )).first);
+    if(grouped.rows.length!=100 || !grouped.hasMore ||
+        grouped.rows.any((row)=>int.parse(row.entry.id.substring(8)).isOdd)) {
+      throw StateError('Unexpected canonical fixture projection');
+    }
+    results['syntheticAliasPairs']=1000;
     results['databaseBytes']=await file.length();
     results['searchMatches']=search.length;
     final report=const JsonEncoder.withIndent('  ').convert(results);

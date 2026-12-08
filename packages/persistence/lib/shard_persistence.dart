@@ -199,8 +199,19 @@ class ReaderDatabase extends _$ReaderDatabase {
     beforeOpen: (_) async {
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA journal_mode = WAL');
+      await _ensureReaderIndexes();
     },
   );
+
+  /// Derived indexes are rebuildable local state. Install on first open of
+  /// both new and existing v4 databases; no logical schema/wire change.
+  Future<void> _ensureReaderIndexes() async {
+    await customStatement('CREATE INDEX IF NOT EXISTS reader_feed_chronology ON feed_entries(COALESCE(published_at,fetched_at) DESC,id ASC)');
+    await customStatement('CREATE INDEX IF NOT EXISTS reader_alias_root ON article_aliases(canonical_id,alias_id)');
+    await customStatement('CREATE INDEX IF NOT EXISTS reader_article_canonical ON article_contents(canonical_url)');
+    await customStatement('CREATE INDEX IF NOT EXISTS reader_source_membership ON feed_entry_sources(subscription_id,item_id)');
+    await customStatement('CREATE INDEX IF NOT EXISTS reader_folder_membership ON folder_subscriptions(subscription_id,folder_id)');
+  }
 
   /// This gate verifies the runtime SQLite build, not just the CLI executable.
   Future<bool> probeFts5() async {
