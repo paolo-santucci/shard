@@ -162,5 +162,7 @@
   "publishTemplate": "Pubblica questo esatto template portabile su WebDAV",
   "followSharedTemplate": "Segui il template condiviso su questo dispositivo",
   "syncTemplateScope": "La versione 4 supporta i template portabili pubblicati esplicitamente, senza testo libero, URL o percorsi locali. Le personalizzazioni locali esistenti vengono conservate.",
-  "syncTemplateConsent": "Autorizzo anche la ricezione di template portabili nei nuovi workspace V4. La pubblicazione richiede una selezione separata per ogni template."
+  "syncTemplateConsent": "Autorizzo anche la ricezione di template portabili nei nuovi workspace V4. La pubblicazione richiede una selezione separata per ogni template.",
+  "syncVideoScope": "La versione 5 condivide anche i canali YouTube pubblici autorizzati, i metadati dei video, lo stato di lettura, i preferiti e l'esportazione. Nessuna descrizione, media, trascrizione o posizione di riproduzione.",
+  "syncVideoConsent": "Autorizzo i canali YouTube pubblici selezionati, i metadati dei video e il relativo stato logico per il workspace di test V5."
 }

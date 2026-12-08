@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:drift/drift.dart';
-import 'package:shard_core/shard_core.dart' show webUri;
+import 'package:shard_core/shard_core.dart' show webUri, stableArticleId;
 import 'package:shard_core/portable_template.dart';
 import 'package:shard_content_processing/shard_content_processing.dart' show formatFeedContent, escapeMarkdown;
 import 'package:shard_sync/shard_sync.dart';
@@ -20,12 +20,14 @@ class PublicSyncDomain {
   static const legacyMode = 'public-rss-test-v1';
   static const contentMode = 'public-rss-content-test-v2';
   static const organizationMode = 'public-rss-organization-test-v3';
-  static const mode = 'public-rss-portable-templates-test-v4';
+  static const templateMode = 'public-rss-portable-templates-test-v4';
+  static const mode = 'public-rss-video-test-v5';
   final String protocolMode;
-  bool get includesContent => protocolMode == mode || protocolMode == organizationMode || protocolMode == contentMode;
-  bool get includesOrganization => protocolMode == mode || protocolMode == organizationMode;
-  bool get includesTemplates => protocolMode == mode;
-  static bool supportsMode(Object? value) => value == mode || value == organizationMode || value == contentMode || value == legacyMode;
+  bool get includesVideo => protocolMode == mode;
+  bool get includesContent => includesTemplates || protocolMode == organizationMode || protocolMode == contentMode;
+  bool get includesOrganization => includesTemplates || protocolMode == organizationMode;
+  bool get includesTemplates => includesVideo || protocolMode == templateMode;
+  static bool supportsMode(Object? value) => value == mode || value == templateMode || value == organizationMode || value == contentMode || value == legacyMode;
   static const templateSources = {'rss','youtube','instagram'};
   final ReaderDatabase db;
   final SyncJournal journal;
@@ -51,8 +53,43 @@ class PublicSyncDomain {
         uri.userInfo.isEmpty && value.length <= 2048;
   }
 
-  static bool eligibleSource(Subscription source) =>
-      {'rss','atom'}.contains(source.sourceType) && publicUrl(source.url);
+  static final _videoId = RegExp(r'^youtube:[A-Za-z0-9_-]{11}$');
+  static final _channelId = RegExp(r'^UC[A-Za-z0-9_-]{22}$');
+
+  // Accept only exact provider-generated URLs. No arbitrary query strings,
+  // tracking parameters, handles, ports, credentials or other hosts.
+  static bool _channelUrl(String raw) {
+    final uri = webUri(raw);
+    final id = uri?.queryParameters['channel_id'];
+    return id != null && _channelId.hasMatch(id) &&
+      raw == Uri.https('www.youtube.com','/feeds/videos.xml',{'channel_id':id}).toString();
+  }
+
+  static String? _videoKind(String id,String url) {
+    if (!_videoId.hasMatch(id)) return null;
+    final video = id.substring(8);
+    if (url == Uri.https('www.youtube.com','/watch',{'v':video}).toString()) return 'video';
+    if (url == Uri.https('www.youtube.com','/shorts/'+video).toString()) return 'shortVideo';
+    return null;
+  }
+
+  static bool _sourceEligible(String type,String url,{required bool video}) =>
+      ({'rss','atom'}.contains(type) && publicUrl(url)) ||
+      (video && type=='youtube' && _channelUrl(url));
+
+  static bool eligibleSource(Subscription source,{bool video=true}) =>
+      _sourceEligible(source.sourceType,source.url,video:video);
+
+  bool _eligibleItemId(String id) =>
+      _article.hasMatch(id) || (includesVideo && _videoId.hasMatch(id));
+
+  bool _validItemUrl(String id,String? url,String kind) {
+    if (url==null) return false;
+    if (includesVideo && _videoId.hasMatch(id)) return _videoKind(id,url)==kind;
+    final uri=webUri(url);
+    return kind=='article' && _article.hasMatch(id) && publicUrl(url) &&
+        (!includesVideo || (uri!=null && stableArticleId(uri,'',uri)==id));
+  }
 
   static Future<PublicSyncDomain?> resume(ReaderDatabase db) async {
     final storedMode = await db.getSetting('sync_domain');
@@ -87,7 +124,7 @@ class PublicSyncDomain {
         throw StateError('Joining requires an empty installation');
       }
       if (!joining && approvedSourceIds.any((id) =>
-          !sources.any((s) => s.id == id && eligibleSource(s)))) {
+          !sources.any((s) => s.id == id && eligibleSource(s,video:domain.includesVideo)))) {
         throw StateError('Source eligibility was not established');
       }
       await journal.initialize();
@@ -125,10 +162,12 @@ class PublicSyncDomain {
     return date != null && date.isUtc;
   }
 
-  static bool _validMetadata(Map<String,Object?> payload) =>
+  bool _validMetadata(String id,Map<String,Object?> payload) =>
       payload.length == 5 && payload.keys.toSet().containsAll({'title','url','author','publishedAt','fetchedAt'}) &&
       payload['title'] is String && (payload['title'] as String).length <= 4096 &&
-      payload['url'] is String && publicUrl(payload['url'] as String) &&
+      payload['url'] is String && (_article.hasMatch(id)
+        ? _validItemUrl(id,payload['url'] as String,'article')
+        : includesVideo && _videoKind(id,payload['url'] as String)!=null) &&
       (payload['author'] == null || (payload['author'] is String &&
         (payload['author'] as String).length <= 1024)) &&
       (payload['publishedAt'] == null || _validDate(payload['publishedAt'])) &&
@@ -139,10 +178,10 @@ class PublicSyncDomain {
     await db.setSetting('sync_suspended', 'true');
   }
 
-  static bool _validField(String field, Object? value) => switch (field) {
-    'url' => value is String && publicUrl(value),
+  bool _validField(String field, Object? value) => switch (field) {
+    'url' => value is String && (publicUrl(value) || (includesVideo && _channelUrl(value))),
     'name' => value is String && value.trim().isNotEmpty && value.length <= 1024,
-    'sourceType' => value is String && {'rss','atom'}.contains(value),
+    'sourceType' => value is String && ({'rss','atom'}.contains(value) || (includesVideo && value=='youtube')),
     'enabled' => value is bool,
     'retentionDays' => value == null || (value is int && value >= 0 && value <= 36500),
     _ => false,
@@ -174,14 +213,15 @@ class PublicSyncDomain {
       if (event.operation == 'create') {
         return payload.keys.toSet().containsAll(
           {'url','name','sourceType','enabled','retentionDays'}) &&
-          payload.length == 5 && payload.entries.every((e) => _validField(e.key,e.value));
+          payload.length == 5 && payload.entries.every((e) => _validField(e.key,e.value)) &&
+          _sourceEligible(payload['sourceType'] as String,payload['url'] as String,video:includesVideo);
       }
       if (event.operation == 'patch') {
         return payload.isNotEmpty && payload.entries.every((e) =>
           {'name','enabled','retentionDays'}.contains(e.key) && _validField(e.key,e.value));
       }
     }
-    if (event.entityType == 'feedItemState' && _article.hasMatch(event.entityId)) {
+    if (event.entityType == 'feedItemState' && _eligibleItemId(event.entityId)) {
       if (event.operation == 'patch') {
         return payload.isNotEmpty && payload.entries.every((e) =>
           {'read','saved'}.contains(e.key) && e.value is bool);
@@ -192,12 +232,12 @@ class PublicSyncDomain {
       }
     }
     if (includesContent && event.operation == 'patch') {
-      if (event.entityType == 'feedItem' && _article.hasMatch(event.entityId)) {
-        return _validMetadata(payload);
+      if (event.entityType == 'feedItem' && _eligibleItemId(event.entityId)) {
+        return _validMetadata(event.entityId,payload);
       }
       if (event.entityType == 'feedItemSource') {
         final split = event.entityId.lastIndexOf(':');
-        return split > 0 && _article.hasMatch(event.entityId.substring(0,split)) &&
+        return split > 0 && _eligibleItemId(event.entityId.substring(0,split)) &&
           _id.hasMatch(event.entityId.substring(split+1)) &&
           payload.length == 1 && payload['present'] == true;
       }
@@ -243,12 +283,21 @@ class PublicSyncDomain {
       !suspended && (await _instances(localId)).isNotEmpty;
 
   Future<bool> _itemEligible(String itemId) async {
-    if (suspended || !_article.hasMatch(itemId)) return false;
+    if (suspended || !_eligibleItemId(itemId)) return false;
+    if (includesVideo) {
+      final item=await (db.select(db.feedEntries)..where((t)=>t.id.equals(itemId))).getSingleOrNull();
+      if(item==null || !_validItemUrl(itemId,item.url,item.kind)) return false;
+    }
     final sources = await (db.select(db.feedEntrySources)
       ..where((t) => t.itemId.equals(itemId))).get();
     if (sources.isEmpty) return false;
     for (final source in sources) {
       if (!await isSourceAuthorized(source.subscriptionId)) return false;
+      if (includesVideo) {
+        final sub=await (db.select(db.subscriptions)..where((t)=>t.id.equals(source.subscriptionId))).getSingleOrNull();
+        if(sub==null || !eligibleSource(sub,video:true) ||
+            (sub.sourceType=='youtube')!=_videoId.hasMatch(itemId)) return false;
+      }
     }
     return true;
   }
@@ -269,7 +318,7 @@ class PublicSyncDomain {
     if (suspended) throw StateError('Workspace suspended');
     final source = await (db.select(db.subscriptions)
       ..where((t) => t.id.equals(localId))).getSingleOrNull();
-    if (source == null || !eligibleSource(source)) throw StateError('Ineligible source');
+    if (source == null || !eligibleSource(source,video:includesVideo)) throw StateError('Ineligible source');
     if ((await _instances(localId)).isNotEmpty) return;
     // A new remote subscription instance ID is never reused after deletion.
     final instance = randomId();
@@ -311,14 +360,14 @@ class PublicSyncDomain {
   Future<void> recordItem(String id,{bool localAcquisition=true}) async {
     if (!includesContent || !await _itemEligible(id)) return;
     final item = await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
-    if (item == null || item.kind != 'article' || item.url == null || !publicUrl(item.url!)) return;
+    if (item == null || !_validItemUrl(id,item.url,item.kind)) return;
     final previous = await journal.values('feedItem',id);
     final metadata = <String,Object?>{
       'url':item.url,'title':item.title,'author':item.author,
       'publishedAt':item.publishedAt?.toUtc().toIso8601String(),
       'fetchedAt':previous?['fetchedAt'] ?? item.fetchedAt.toUtc().toIso8601String(),
     };
-    if (!_validMetadata(metadata)) return;
+    if (!_validMetadata(id,metadata)) return;
     if (previous == null || canonicalJson(previous)!=canonicalJson(metadata)) {
       await _append('feedItem',id,'patch',metadata);
     }
@@ -332,13 +381,16 @@ class PublicSyncDomain {
         }
       }
     }
+    // Public video metadata and logical state only. Descriptions, media and
+    // transcripts are not published by V5.
+    if (_videoId.hasMatch(id)) return;
     if (localAcquisition) await _clearRemoteMarker(id,'feed');
     final plain = formatFeedContent(item.feedContent,Uri.parse(item.url!)).plainText;
     await _recordText(id,'feed',plain);
   }
 
   Future<void> recordArticle(String id,String text,{bool localAcquisition=true}) async {
-    if (!includesContent || !await _itemEligible(id)) return;
+    if (!includesContent || !_article.hasMatch(id) || !await _itemEligible(id)) return;
     final item = await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
     if (item?.url == null || !publicUrl(item!.url!)) return;
     if (localAcquisition) await _clearRemoteMarker(id,'article');
@@ -369,14 +421,20 @@ class PublicSyncDomain {
   Future<void> _materializeItem(String id) async {
     if (!includesContent) return;
     final metadata = await journal.values('feedItem',id);
-    if (metadata == null || !_validMetadata(metadata)) return;
+    if (metadata == null || !_validMetadata(id,metadata)) return;
     final rows = await db.customSelect('''
       SELECT DISTINCT l.local_id FROM sync_field_versions v
       JOIN sync_source_links l ON l.instance=substr(v.entity_id,-32)
       WHERE v.entity_type='feedItemSource' AND v.entity_id LIKE ?
         AND v.field='present' AND v.json='true' AND l.active=1
       ''',variables:[Variable<String>(id + ':%')]).get();
-    final sources = rows.map((r)=>r.read<String>('local_id')).toSet();
+    final sources = <String>{};
+    for(final row in rows) {
+      final localId=row.read<String>('local_id');
+      final sub=await (db.select(db.subscriptions)..where((t)=>t.id.equals(localId))).getSingleOrNull();
+      if(sub!=null && eligibleSource(sub,video:includesVideo) &&
+          (sub.sourceType=='youtube')==_videoId.hasMatch(id)) sources.add(localId);
+    }
     if (sources.isEmpty) return;
     final state = await journal.values('feedItemState',id);
     final evicted = await (db.select(db.evictedEntries)
@@ -389,7 +447,7 @@ class PublicSyncDomain {
     if (existing != null && !await _itemEligible(id)) return;
     await db.into(db.feedEntries).insertOnConflictUpdate(FeedEntriesCompanion.insert(
       id:id,externalId:existing?.externalId ?? id,title:metadata['title'] as String,
-      kind:'article',url:Value(metadata['url'] as String),
+      kind:_videoKind(id,metadata['url'] as String)??'article',url:Value(metadata['url'] as String),
       publishedAt:Value(metadata['publishedAt'] == null ? null :
         DateTime.parse(metadata['publishedAt'] as String)),
       fetchedAt:DateTime.parse(metadata['fetchedAt'] as String),
@@ -402,8 +460,10 @@ class PublicSyncDomain {
     }
     await db.into(db.itemStates).insert(ItemStatesCompanion.insert(itemId:id),
       mode:InsertMode.insertOrIgnore);
-    await _materializeText(id,'feed');
-    await _materializeText(id,'article');
+    if (!_videoId.hasMatch(id)) {
+      await _materializeText(id,'feed');
+      await _materializeText(id,'article');
+    }
     await db.reindexItem(id);
     await applyItemState(id);
   }
@@ -701,7 +761,7 @@ class PublicSyncDomain {
     final name = fields['name'];
     final type = fields['sourceType'];
     if (url is! String || name is! String || type is! String) return;
-    if (!publicUrl(url) || !{'rss','atom'}.contains(type)) {
+    if (!_sourceEligible(type,url,video:includesVideo)) {
       throw const FormatException('Invalid source projection');
     }
     final row = await (db.select(db.subscriptions)
@@ -711,7 +771,7 @@ class PublicSyncDomain {
       await db.into(db.subscriptions).insert(SubscriptionsCompanion.insert(
         id:localId,url:url,name:name,sourceType:type,
       ));
-    } else if (row.id != localId || !eligibleSource(row)) {
+    } else if (row.id != localId || row.sourceType!=type || !eligibleSource(row,video:includesVideo)) {
       throw StateError('Conflicting or ineligible local source');
     }
     await db.customStatement('INSERT OR IGNORE INTO sync_source_links VALUES(?,?,1)',

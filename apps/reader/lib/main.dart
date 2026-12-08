@@ -835,7 +835,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final labels = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
     final sources = (await db.getSubscriptions())
-        .where(PublicSyncDomain.eligibleSource).toList();
+        .where((source)=>PublicSyncDomain.eligibleSource(source,video:_sync.domain?.includesVideo??true)).toList();
     if (!mounted) return;
     var root = '';
     var username = '';
@@ -857,6 +857,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 _sync.domain?.protocolMode == PublicSyncDomain.contentMode ? labels.syncScope : labels.syncOrganizationScope),
               if(_sync.domain==null || _sync.domain?.includesTemplates==true)
                 Text(labels.syncTemplateScope),
+              if(_sync.domain==null || _sync.domain?.includesVideo==true)
+                Text(labels.syncVideoScope),
               Text(labels.syncPlaintextWarning),
               if (!existing) SwitchListTile(
                 title: Text(create ? labels.syncCreate : labels.syncJoin),
@@ -881,7 +883,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     }),
                   ),
               CheckboxListTile(
-                title: Text(labels.syncConsent + '\n' + labels.syncOrganizationConsent + '\n' + labels.syncTemplateConsent),
+                title: Text(labels.syncConsent + '\n' + labels.syncOrganizationConsent + '\n' + labels.syncTemplateConsent + '\n' + labels.syncVideoConsent),
                 value: consent,
                 onChanged: (v) => update(() => consent = v ?? false),
               ),
@@ -923,7 +925,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       context: context,
       builder: (context) => AlertDialog(
         title: Text(labels.syncAuthorize),
-        content: Text(source.name + '\n' + labels.syncConsent + '\n' + labels.syncPlaintextWarning),
+        content: Text(source.name + '\n' + (source.sourceType=='youtube'?labels.syncVideoConsent:labels.syncConsent) + '\n' + labels.syncPlaintextWarning),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context,false), child: Text(labels.cancel)),
           FilledButton(onPressed: () => Navigator.pop(context,true), child: Text(labels.confirm)),
@@ -1513,7 +1515,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             trailing: PopupMenuButton<String>(
               onSelected: (action) => unawaited(_sourceAction(source, action)),
               itemBuilder: (_) => [
-                if (_sync.available && PublicSyncDomain.eligibleSource(source))
+                if (_sync.available && PublicSyncDomain.eligibleSource(source,video:_sync.domain?.includesVideo??false))
                   PopupMenuItem(value:'sync',child:Text(labels.syncAuthorize)),
                 if (source.sourceType == 'youtube')
                   PopupMenuItem(value:'shorts',child:Text(_hiddenShorts.contains(source.id)?labels.showShorts:labels.hideShorts)),

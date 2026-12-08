@@ -138,3 +138,7 @@ The prior 8fbc445 Fedora run (48101086873) passed all checks, but the synthetic 
 ## Stable local acquisition time
 
 DAT-02/DAT-03: local feed refresh and cross-source re-acquisition now preserve the existing first-acquisition timestamp, and a missing publication date no longer erases a known one. New non-null provider publication dates can still update the item. Undated read items can therefore age out instead of being made perpetually recent by refresh. The existing remote metadata LWW protocol is unchanged; this is a local ingestion correction, not a new cross-device timestamp merge rule. Added a multi-source refresh/retention/eviction regression fixture. CI pending.
+
+## Public YouTube metadata synchronization V5
+
+New explicit test workspace mode extends V4 with authorized YouTube channel IDs, public video metadata and logical state. Exact canonical provider URL forms only; no arbitrary query parameters, video descriptions, transcripts, media or playback positions. Existing V1-V4 consent is not widened. V5 additionally validates URL-derived RSS item identity before state emission. Added isolated two-installation fixtures and legacy permission checks. See ADR-025. CI pending. Alias and concurrent deletion/save convergence remain open.

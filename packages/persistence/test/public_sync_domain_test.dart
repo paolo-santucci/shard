@@ -167,4 +167,60 @@ void main() {
     await expectLater(domain.publishTemplate('rss','{{frontmatter}}\n{{content}}'),throwsFormatException);
     expect(await domain.journal.stage(),isNull);
   });
+
+  test('V5 shares authorized YouTube channels and video state but not content', () async {
+    final a=ReaderDatabase(NativeDatabase.memory());
+    final b=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(a.close);
+    addTearDown(b.close);
+    final source=Uri.https('www.youtube.com','/feeds/videos.xml',{'channel_id':'UC1234567890123456789012'});
+    final video=Uri.https('www.youtube.com','/watch',{'v':'abcdefghijk'});
+    const id='youtube:abcdefghijk';
+    final date=DateTime.utc(2026,12,8);
+    await a.storePage(source,FeedPage(title:'Public channel',sourceType:SourceType.youtube,items:[
+      FeedItem(id:id,externalId:id,title:'Fixture video',kind:ContentKind.video,
+        fetchedAt:date,url:video,feedContent:'Description must stay local'),
+    ]));
+    final da=await PublicSyncDomain.attach(a,'fixture',joining:false,approvedSourceIds:{source.toString()});
+    final db=await PublicSyncDomain.attach(b,'fixture',joining:true,approvedSourceIds:{});
+    final storage=MemoryStorage();
+    SyncExchange exchange(PublicSyncDomain d)=>SyncExchange(
+      journal:d.journal,storage:storage,workspace:d.workspace,writer:d.writer,
+      permitted:d.permitted,materialize:d.materialize,active:()=>true);
+    await a.setRead(id,true);
+    await a.setSetting('playback:'+id,'42');
+    await exchange(da).run();
+    await exchange(db).run();
+    expect((await b.getSubscriptions()).single.sourceType,'youtube');
+    final entry=(await b.watchEntries().first).single;
+    expect(entry.id,id);
+    expect(entry.kind,'video');
+    expect(entry.url,video.toString());
+    expect(entry.feedContent,isEmpty);
+    expect((await b.watchStates().first).single.isRead,isTrue);
+    expect(await b.getSetting('playback:'+id),isNull);
+    await b.setSaved(id,true);
+    await exchange(db).run();
+    await exchange(da).run();
+    expect((await a.watchStates().first).single.saved,isTrue);
+    expect((await da.journal.values('content',id+':feed')),isEmpty);
+    expect((await da.journal.values('content',id+':article')),isEmpty);
+  });
+
+  test('V5 URL allowlist and legacy V4 consent remain strict', () async {
+    final db=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final source=Uri.https('www.youtube.com','/feeds/videos.xml',{'channel_id':'UC1234567890123456789012'});
+    final bad=Uri.parse(source.toString()+'&token=fixture');
+    for(final uri in [source,bad]) {
+      await db.storePage(uri,FeedPage(title:'Fixture',sourceType:SourceType.youtube,items:[]));
+    }
+    final domain=await PublicSyncDomain.attach(db,'fixture',joining:false,approvedSourceIds:{},
+      protocolMode:PublicSyncDomain.templateMode);
+    expect(domain.includesVideo,isFalse);
+    await expectLater(domain.authorizeSource(source.toString()),throwsStateError);
+    final sources=await db.getSubscriptions();
+    expect(PublicSyncDomain.eligibleSource(sources.firstWhere((s)=>s.url==bad.toString())),isFalse);
+    expect(await domain.journal.stage(),isNull);
+  });
 }

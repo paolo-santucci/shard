@@ -33,3 +33,5 @@ Accepted denotes confirmed choices; proposed implementation details are not meas
 - [ADR-023: Reversible local canonical projection](ADR-023.md) — Implementation decision
 
 - [ADR-024: Indexed chronological reader projection](ADR-024.md) — Implementation decision
+
+- [ADR-025: Public YouTube metadata in opt-in V5 workspaces](ADR-025.md) - Implementation decision
