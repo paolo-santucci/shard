@@ -164,3 +164,5 @@ YT-01/SUB-01: an explicit one-shot test lookup calls channels.list forHandle on 
 ## Isolated synthetic Instagram renderer preview
 
 IG-03/05/07: in-memory fixture models and an explicitly labelled renderer demo provide photos, mixed carousels, Reel filtering, profile-grouped chronological stories, expiry filtering and manual media navigation. Video controls simulate play/pause only, reset on navigation and never autoplay. No accounts, network, real media, persistence, vault export or sync are involved. Pure Dart and widget fixtures added. This is a mock navigation/renderer scaffold, not validation of actual Instagram playback or authorized acquisition. CI pending.
+
+Corrected the Media RSS fixture to assert decoded HTML image URLs rather than serialized entity spelling. The escaped forward slash is valid HTML; the earlier assertion failed in CI 48171929805. Adjusted the synthetic gallery widget fixture viewport and parenthesized its switch expression. Revalidation pending.

@@ -36,12 +36,12 @@ class _SocialPreviewState extends State<SocialPreview> {
           onChanged:(v)=>setState((){_stories=v;_item=0;_media=0;_playing=false;})),
         if(!_stories) SwitchListTile(title:Text(labels.mockHideReels),value:_hideReels,
           onChanged:(v)=>setState((){_hideReels=v;_item=0;_media=0;_playing=false;})),
-        Text(current.profile+' · '+switch(current.kind) {
+        Text(current.profile+' · '+(switch(current.kind) {
           FixtureKind.post=>labels.mockPhoto,
           FixtureKind.carousel=>labels.mockCarousel,
           FixtureKind.reel=>labels.mockReel,
           FixtureKind.story=>labels.stories,
-        },style:Theme.of(context).textTheme.titleLarge),
+        }),style:Theme.of(context).textTheme.titleLarge),
         if(_stories && current.expires!=null) Text(labels.mockExpires+' '+current.expires!.toIso8601String()),
         const SizedBox(height:12),
         Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:460),

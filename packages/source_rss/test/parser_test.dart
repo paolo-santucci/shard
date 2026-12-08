@@ -1,3 +1,4 @@
+import 'package:html/parser.dart' as html;
 import 'package:shard_core/shard_core.dart';
 import 'package:shard_source_rss/shard_source_rss.dart';
 import 'package:test/test.dart';
@@ -90,9 +91,10 @@ void main() {
 </m:group></item></channel></rss>''',url,now);
     final content=page.items.single.feedContent;
     expect(content,contains('Plain &lt;tag&gt; text'));
-    expect(content,contains('https://example.org/photo.png'));
-    expect(content,contains('https://example.org/image.jpg'));
-    expect(RegExp('photo.png').allMatches(content),hasLength(1));
+    final images=html.parseFragment(content).querySelectorAll('img');
+    expect(images.map((image)=>image.attributes['src']),[
+      'https://example.org/photo.png','https://example.org/image.jpg',
+    ]);
     expect(content,isNot(contains('movie.mp4')));
     expect(content,isNot(contains('javascript:')));
     expect(content,isNot(contains('foreign.png')));

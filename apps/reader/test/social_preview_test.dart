@@ -5,6 +5,10 @@ import 'package:shard_reader/l10n/generated/app_localizations.dart';
 
 void main() {
   testWidgets('fixture preview is manual and video never auto plays',(tester) async {
+    tester.view.physicalSize=const Size(1000,1000);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const MaterialApp(
       localizationsDelegates:AppLocalizations.localizationsDelegates,
       supportedLocales:AppLocalizations.supportedLocales,
