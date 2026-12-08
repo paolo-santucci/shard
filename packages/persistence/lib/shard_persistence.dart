@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:shard_content_processing/shard_content_processing.dart' show formatFeedContent;
@@ -105,6 +106,29 @@ class FolderSubscriptions extends Table {
   TextColumn get subscriptionId => text().references(Subscriptions, #id)();
   @override
   Set<Column> get primaryKey => {folderId, subscriptionId};
+}
+
+/// A bounded, reactive reader projection. Cursor ordering is publication date
+/// (first acquisition fallback), then item ID. The cursor is optional for
+/// callers that want independent keyset pages.
+typedef FeedWindowQuery = ({
+  String? sourceId, String? folderId, String? sourceType,
+  String filter, String search, String hiddenShorts, int limit,
+  ({DateTime date,String id})? after,
+});
+
+class FeedRow {
+  const FeedRow(this.entry,this.state);
+  final FeedEntry entry;
+  final ItemState state;
+}
+
+class FeedWindow {
+  const FeedWindow(this.rows,this.hasMore);
+  final List<FeedRow> rows;
+  final bool hasMore;
+  ({DateTime date,String id})? get nextCursor => rows.isEmpty ? null :
+      (date:rows.last.entry.publishedAt ?? rows.last.entry.fetchedAt,id:rows.last.entry.id);
 }
 
 @DriftDatabase(tables: [
@@ -243,6 +267,90 @@ class ReaderDatabase extends _$ReaderDatabase {
         (t) => OrderingTerm.asc(t.id),
       ]);
     return query.watch();
+  }
+
+  FeedRow _feedRow(QueryRow row) {
+    final entry = feedEntries.map(row.data);
+    return FeedRow(entry,ItemState(itemId:entry.id,
+      isRead:row.read<int>('view_read')!=0,
+      saved:row.read<int>('view_saved')!=0,
+      exported:row.read<int>('view_exported')!=0));
+  }
+
+  static const _feedProjection = 'SELECT f.*, COALESCE(st.is_read,0) AS view_read, '
+      'COALESCE(st.saved,0) AS view_saved, COALESCE(st.exported,0) AS view_exported '
+      'FROM feed_entries f LEFT JOIN item_states st ON st.item_id=f.id ';
+
+  Stream<FeedRow?> watchEntryView(String id) => customSelect(
+    _feedProjection + 'WHERE f.id=?',
+    variables:[Variable<String>(id)], readsFrom:{feedEntries,itemStates},
+  ).watchSingleOrNull().map((row)=>row==null?null:_feedRow(row));
+
+  Stream<List<FeedEntrySource>> watchItemMemberships(String id) =>
+      (select(feedEntrySources)..where((t)=>t.itemId.equals(id))).watch();
+
+  /// Filter before limiting, so a saved or matching item outside the newest
+  /// global window is still discoverable. No loading of all states/links into
+  /// the UI. The JSON array holds only local hidden-Shorts source IDs.
+  Stream<FeedWindow> watchFeedWindow(FeedWindowQuery query) {
+    if (query.limit<1 || query.limit>100000 ||
+        !{'all','unread','saved'}.contains(query.filter)) {
+      throw ArgumentError('Invalid feed window');
+    }
+    final hidden=jsonDecode(query.hiddenShorts);
+    if(hidden is! List || hidden.any((v)=>v is! String)) {
+      throw ArgumentError('Invalid hidden source IDs');
+    }
+    final scope=<String>[];
+    final conditions=<String>[];
+    final variables=<Variable>[];
+    void addScope(String sql,String value) {
+      scope.add(sql);
+      variables.add(Variable<String>(value));
+    }
+    if(query.sourceId!=null) addScope('s.id=?',query.sourceId!);
+    if(query.folderId!=null) addScope(
+      'EXISTS (SELECT 1 FROM folder_subscriptions fs WHERE fs.subscription_id=s.id AND fs.folder_id=?)',
+      query.folderId!);
+    if(query.sourceType=='rss') {
+      scope.add("s.source_type IN ('rss','atom')");
+    } else if(query.sourceType!=null) {
+      addScope('s.source_type=?',query.sourceType!);
+    }
+    final cte='WITH scoped_sources AS (SELECT s.id FROM subscriptions s '+
+        (scope.isEmpty?'':'WHERE '+scope.join(' AND '))+') ';
+    const inScope='SELECT 1 FROM feed_entry_sources r JOIN scoped_sources sc '
+        'ON sc.id=r.subscription_id WHERE r.item_id=f.id';
+    if(scope.isNotEmpty) conditions.add('EXISTS ('+inScope+')');
+    if(query.filter=='saved') conditions.add('COALESCE(st.saved,0)=1');
+    if(query.filter=='unread') conditions.add('COALESCE(st.is_read,0)=0');
+    if(query.filter!='saved' && hidden.isNotEmpty) {
+      conditions.add("(f.kind!='shortVideo' OR NOT EXISTS ("+inScope+
+        ") OR EXISTS ("+inScope+
+        ' AND r.subscription_id NOT IN (SELECT value FROM json_each(?))))');
+      variables.add(Variable<String>(query.hiddenShorts));
+    }
+    final terms=query.search.trim().split(RegExp(r'\s+')).where((s)=>s.isNotEmpty).take(16);
+    final expression=terms.map((s)=>'"'+s.replaceAll('"','""')+'"').join(' AND ');
+    if(expression.isNotEmpty) {
+      conditions.add('f.id IN (SELECT item_id FROM item_search WHERE item_search MATCH ?)');
+      variables.add(Variable<String>(expression));
+    }
+    const date='COALESCE(f.published_at,f.fetched_at)';
+    final cursor=query.after;
+    if(cursor!=null) {
+      conditions.add('('+date+' < ? OR ('+date+' = ? AND f.id > ?))');
+      variables.addAll([Variable<DateTime>(cursor.date),Variable<DateTime>(cursor.date),
+        Variable<String>(cursor.id)]);
+    }
+    variables.add(Variable<int>(query.limit+1));
+    return customSelect(cte+_feedProjection+
+      (conditions.isEmpty?'':'WHERE '+conditions.join(' AND ')+' ')+
+      'ORDER BY '+date+' DESC, f.id ASC LIMIT ?',
+      variables:variables,
+      readsFrom:{feedEntries,itemStates,feedEntrySources,subscriptions,folderSubscriptions,articleContents},
+    ).watch().map((rows)=>FeedWindow(
+      List.unmodifiable(rows.take(query.limit).map(_feedRow)),rows.length>query.limit));
   }
 
   Stream<List<FeedEntrySource>> watchMemberships() =>

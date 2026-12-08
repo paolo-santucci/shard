@@ -156,5 +156,6 @@
   "hideShorts": "Nascondi Shorts confermati",
   "showShorts": "Mostra Shorts confermati",
   "confirmedShort": "Short confermato",
-  "unknownVideoKind": "Classificazione video sconosciuta (può includere Shorts)"
+  "unknownVideoKind": "Classificazione video sconosciuta (può includere Shorts)",
+  "loadMore": "Carica altri 100 contenuti"
 }

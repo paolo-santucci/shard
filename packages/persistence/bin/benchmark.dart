@@ -48,6 +48,11 @@ Future<void> main(List<String> args) async {
     final first=await timed(results,'first100QueryMs',()=>reopened.customSelect(
       'SELECT id,title FROM feed_entries ORDER BY published_at DESC,fetched_at DESC,id ASC LIMIT 100').get());
     if(first.length!=100) throw StateError('Incorrect page size');
+    final window=await timed(results,'readerWindow100Ms',()=>reopened.watchFeedWindow((
+      sourceId:null,folderId:null,sourceType:null,filter:'all',search:'',
+      hiddenShorts:'[]',limit:100,after:null,
+    )).first);
+    if(window.rows.length!=100 || !window.hasMore) throw StateError('Incorrect reader window');
     final all=await timed(results,'currentFullFeedStreamMs',()=>reopened.watchEntries().first);
     if(all.length!=100000) throw StateError('Incorrect fixture size');
     final search=await timed(results,'fts100MatchesMs',()=>reopened.searchIds('quasar').first);

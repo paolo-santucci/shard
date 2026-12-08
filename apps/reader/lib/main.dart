@@ -34,26 +34,20 @@ final recoveryStartupProvider = Provider<RecoveryStartup>((ref)=>RecoveryStartup
 final databaseProvider = Provider<ReaderDatabase>((ref) {
   throw StateError('Database must be provided at the composition root.');
 });
-final entriesProvider = StreamProvider((ref) {
-  return ref.watch(databaseProvider).watchEntries();
-});
-final statesProvider = StreamProvider((ref) {
-  return ref.watch(databaseProvider).watchStates();
-});
+final feedWindowProvider = StreamProvider.autoDispose.family<FeedWindow,FeedWindowQuery>((ref,query) =>
+  ref.watch(databaseProvider).watchFeedWindow(query));
+final selectedEntryProvider = StreamProvider.autoDispose.family<FeedRow?,String>((ref,id) =>
+  ref.watch(databaseProvider).watchEntryView(id));
 final subscriptionsProvider = StreamProvider((ref) {
   return ref.watch(databaseProvider).watchSubscriptions();
 });
-final membershipsProvider = StreamProvider((ref) {
-  return ref.watch(databaseProvider).watchMemberships();
-});
+final itemMembershipsProvider = StreamProvider.autoDispose.family<List<FeedEntrySource>,String>((ref,id) =>
+  ref.watch(databaseProvider).watchItemMemberships(id));
 
 final foldersProvider = StreamProvider((ref) => ref.watch(databaseProvider).watchFolders());
 final folderMembershipsProvider = StreamProvider((ref) => ref.watch(databaseProvider).watchFolderMemberships());
-final articleProvider = StreamProvider.family((ref, String id) {
+final articleProvider = StreamProvider.autoDispose.family((ref, String id) {
   return ref.watch(databaseProvider).watchArticle(id);
-});
-final searchProvider = StreamProvider.family((ref, String query) {
-  return ref.watch(databaseProvider).searchIds(query);
 });
 
 RandomAccessFile? _installationLock;
@@ -146,6 +140,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   double _navigationWidth = 220;
   double _listWidth = 320;
   String? _lastView;
+  int _windowLimit=100;
+  int _loadedWindowLimit=0;
+  FeedWindow? _previousWindow;
   CancelToken? _articleRequest;
   DateTime? _hiddenAt;
   String _query = '';
@@ -1196,7 +1193,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final source = {'video','shortVideo'}.contains(entry.kind) ? ExportSource.youtube : ExportSource.rss;
       final fallback = formatFeedContent(entry.feedContent,
         url ?? Uri.parse('https://invalid.invalid/')).markdown;
-      final memberships = await db.watchMemberships().first;
+      final memberships = await db.watchItemMemberships(entry.id).first;
       final folderMemberships = await db.watchFolderMemberships().first;
       final folders = await db.watchFolders().first;
       final sources = memberships.where((m) => m.itemId == entry.id)
@@ -1337,51 +1334,41 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   @override
   Widget build(BuildContext context) {
     final labels = AppLocalizations.of(context)!;
-    final entries = ref.watch(entriesProvider);
-    final states = ref.watch(statesProvider).valueOrNull ?? <ItemState>[];
-    final subscriptions =
-        ref.watch(subscriptionsProvider).valueOrNull ?? <Subscription>[];
-    final memberships =
-        ref.watch(membershipsProvider).valueOrNull ?? <FeedEntrySource>[];
-    final folders = ref.watch(foldersProvider).valueOrNull ?? <Folder>[];
-    final folderMemberships = ref.watch(folderMembershipsProvider).valueOrNull ?? <FolderSubscription>[];
-    final folderSources = folderMemberships.where((m) => m.folderId == _folderId)
-        .map((m) => m.subscriptionId).toSet();
-    final typeSources = subscriptions.where((s) => s.sourceType == _sourceType ||
-        (_sourceType == 'rss' && s.sourceType == 'atom')).map((s) => s.id).toSet();
-    final visibleSources = _folderId != null ? folderSources : _sourceType != null ? typeSources : null;
-    final visibleItems = visibleSources == null ? null : memberships
-        .where((m) => visibleSources.contains(m.subscriptionId)).map((m) => m.itemId).toSet();
-    final byId = {for (final state in states) state.itemId: state};
-    final sourceEntries = memberships
-        .where((m) => m.subscriptionId == _sourceId)
-        .map((m) => m.itemId)
-        .toSet();
-    final all = entries.valueOrNull ?? <FeedEntry>[];
-    final search = _query.trim().isEmpty ? null : ref.watch(searchProvider(_query));
-    final filtered = all.where((entry) {
-      if (search != null && !(search.valueOrNull ?? <String>{}).contains(entry.id)) return false;
-      if (visibleItems != null && !visibleItems.contains(entry.id)) return false;
-      if (_sourceId != null && !sourceEntries.contains(entry.id)) return false;
-      final state = byId[entry.id];
-      if(entry.kind=='shortVideo' && _filter!=FeedFilter.saved) {
-        final sources=memberships.where((m)=>m.itemId==entry.id &&
-          (_sourceId==null || m.subscriptionId==_sourceId) &&
-          (visibleSources==null || visibleSources.contains(m.subscriptionId))).map((m)=>m.subscriptionId).toSet();
-        if(sources.isNotEmpty && sources.every(_hiddenShorts.contains)) return false;
-      }
-      return switch (_filter) {
-        FeedFilter.all => true,
-        FeedFilter.unread => state?.isRead != true,
-        FeedFilter.saved => state?.saved == true,
-      };
-    }).toList();
-    FeedEntry? selected;
-    for (final entry in all) {
-      if (entry.id == _selectedId) selected = entry;
+    final subscriptions=ref.watch(subscriptionsProvider).valueOrNull??<Subscription>[];
+    final folders=ref.watch(foldersProvider).valueOrNull??<Folder>[];
+    final cards = _listMode == ListMode.cards ||
+        (_listMode == ListMode.automatic && {'youtube','instagram'}.contains(_sourceType ??
+          subscriptions.where((s)=>s.id==_sourceId).firstOrNull?.sourceType));
+    final extent=cards?146.0:80.0;
+    final view=[_filter.name,_sourceType,_sourceId,_folderId,_query,cards].join('|');
+    final changedView=_lastView!=view;
+    _lastView=view;
+    if(changedView) {
+      _windowLimit=100;
+      _loadedWindowLimit=0;
+      _previousWindow=null;
     }
-    final selectedEntry = selected;
-    final db = ref.read(databaseProvider);
+    final entries=ref.watch(feedWindowProvider((
+      sourceId:_sourceId,folderId:_folderId,sourceType:_sourceType,
+      filter:_filter.name,search:_query,
+      hiddenShorts:jsonEncode(_hiddenShorts.toList()..sort()),limit:_windowLimit,after:null,
+    )));
+    final freshWindow=entries.valueOrNull;
+    final expanded=freshWindow!=null && _loadedWindowLimit!=_windowLimit;
+    if(freshWindow!=null) {
+      _previousWindow=freshWindow;
+      _loadedWindowLimit=_windowLimit;
+    }
+    final window=freshWindow??_previousWindow;
+    final rows=window?.rows??<FeedRow>[];
+    final filtered=rows.map((r)=>r.entry).toList();
+    final selectedRow=_selectedId==null?null:ref.watch(selectedEntryProvider(_selectedId!)).valueOrNull;
+    final selectedEntry=selectedRow?.entry;
+    final memberships=_selectedId==null?<FeedEntrySource>[]:
+      ref.watch(itemMembershipsProvider(_selectedId!)).valueOrNull??<FeedEntrySource>[];
+    final byId={for(final row in rows) row.entry.id:row.state,
+      if(selectedRow!=null) selectedRow.entry.id:selectedRow.state};
+    final db=ref.read(databaseProvider);
 
     Widget navigation() => ListView(
       children: [
@@ -1472,14 +1459,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       ],
     );
 
-    final cards = _listMode == ListMode.cards ||
-        (_listMode == ListMode.automatic && {'youtube','instagram'}.contains(_sourceType ??
-          subscriptions.where((s)=>s.id==_sourceId).firstOrNull?.sourceType));
-    final extent = cards ? 146.0 : 80.0;
-    final view = [_filter.name,_sourceType,_sourceId,_folderId,_query,cards].join('|');
-    final changedView = _lastView != view;
-    _lastView = view;
-    final acceptNew = _acceptNew || changedView || !_listScroll.hasClients || _listScroll.offset < extent;
+    final acceptNew = _acceptNew || changedView || expanded || !_listScroll.hasClients || _listScroll.offset < extent;
     _acceptNew = false;
     final itemsById = {for(final entry in filtered) entry.id:entry};
     final displayed = _feedOrder.update(view,filtered.map((e)=>e.id).toList(),acceptNew:acceptNew)
@@ -1507,14 +1487,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
 
     Widget listing() {
-      if (entries.isLoading) {
+      if (entries.isLoading && window==null) {
         return const Center(child: CircularProgressIndicator());
       }
       if (entries.hasError) {
         return Center(child: Text(labels.refreshFailed));
       }
-      if (search?.isLoading == true) return const Center(child: CircularProgressIndicator());
-      if (search?.hasError == true) return Center(child: Text(labels.refreshFailed));
       if (_sourceType=='stories') return Center(child:Text(labels.storiesUnavailable));
       if (filtered.isEmpty) return Center(child: Text(_sourceType == 'instagram' || subscriptions.any((s) => s.id == _sourceId && s.sourceType == 'instagram') ? labels.instagramManual : labels.empty));
       return CallbackShortcuts(bindings:{
@@ -1528,8 +1506,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         Expanded(child:ListView.builder(
         controller:_listScroll,
         itemExtent:extent,
-        itemCount: displayed.length,
+        itemCount: displayed.length+(window?.hasMore==true && _windowLimit<100000?1:0),
         itemBuilder: (context, index) {
+          if(index==displayed.length) {
+            return Center(child:TextButton(onPressed:entries.isLoading?null:()=>setState((){
+              _windowLimit=(_windowLimit+100).clamp(100,100000);
+            }),child:Text(labels.loadMore)));
+          }
           final entry = displayed[index];
           final state=byId[entry.id];
           final date=entry.publishedAt??entry.fetchedAt;

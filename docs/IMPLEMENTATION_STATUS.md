@@ -112,3 +112,7 @@ Added a real loopback TLS WebDAV contract test with an ephemeral OpenSSL certifi
 ## YouTube classification and filters
 
 YT-02: explicit matching HTTPS Shorts permalinks in public Atom entries establish confirmed Shorts; ordinary watch URLs remain unknown and are never classified from duration. Confirmed classification survives a subsequent ambiguous refresh. Each YouTube source offers a persistent local hide/show filter; saved content remains accessible and unknown videos are retained. The official embed and export paths accept both kinds. Live 20-channel evidence and general handle resolution remain open.
+
+## Bounded reader data projection
+
+The initial UI query now selects 100 matching rows plus a sentinel, applying source/folder/read/saved/Shorts/FTS filters inside SQLite and joining only relevant user state. The selected detail and its memberships use independent streams, so read-filter transitions do not close an open article. Explicit load-more expands the reactive window by 100. The database API additionally supports chronological keyset cursors. This removes initial all-item/all-membership/all-state materialization; expanding windows and refresh-induced tail displacement remain limitations, and UI frame timing has not been measured. Added filter/paging fixtures and a 100k reader-window benchmark. CI pending.

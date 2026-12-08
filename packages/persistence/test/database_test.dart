@@ -79,4 +79,40 @@ void main() {
     expect((await db.watchEntries().first).map((e)=>e.id).toSet(),{'shared','saved'});
     expect(await db.watchFolderMemberships().first,isEmpty);
   });
+
+  test('bounded feed window filters before paging and keeps selected state independently', () async {
+    final db=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final a=Uri.parse('https://example.test/a');
+    final b=Uri.parse('https://example.test/b');
+    final day=DateTime.utc(2026,12,8);
+    FeedPage page(List<String> ids,SourceType type)=>FeedPage(title:'Fixture',sourceType:type,
+      items:[for(final id in ids) FeedItem(id:id,externalId:id,title:'Article '+id,
+        kind:id=='short'?ContentKind.shortVideo:ContentKind.article,
+        fetchedAt:day,publishedAt:id=='older'?day.subtract(const Duration(days:1)):null,
+        feedContent:id=='older'?'quasar':'ordinary')]);
+    await db.storePage(a,page(['a','b','older'],SourceType.rss));
+    await db.storePage(b,page(['short','a'],SourceType.youtube));
+    final folder=await db.createFolder('News');
+    await db.setFolders(a.toString(),{folder});
+    await db.setSaved('older',true);
+    await db.setRead('a',true);
+    FeedWindowQuery query({String? source,String? folderId,String? type,String filter='all',
+      String search='',String hidden='[]',int limit=2,({DateTime date,String id})? after}) =>
+        (sourceId:source,folderId:folderId,sourceType:type,filter:filter,search:search,
+          hiddenShorts:hidden,limit:limit,after:after);
+    final first=await db.watchFeedWindow(query()).first;
+    expect(first.rows.map((r)=>r.entry.id),['a','b']);
+    expect(first.hasMore,isTrue);
+    final next=await db.watchFeedWindow(query(after:first.nextCursor)).first;
+    expect(next.rows.map((r)=>r.entry.id),['short','older']);
+    expect(next.hasMore,isFalse);
+    expect((await db.watchFeedWindow(query(filter:'saved',limit:1)).first).rows.single.entry.id,'older');
+    expect((await db.watchFeedWindow(query(search:'quasar',limit:1)).first).rows.single.entry.id,'older');
+    expect((await db.watchFeedWindow(query(folderId:folder,limit:10)).first).rows.length,3);
+    expect((await db.watchFeedWindow(query(type:'youtube',hidden:'["https://example.test/b"]')).first).rows.single.entry.id,'a');
+    expect((await db.watchFeedWindow(query(source:a.toString(),filter:'unread')).first).rows.map((r)=>r.entry.id),['b','older']);
+    expect((await db.watchEntryView('a').first)?.state.isRead,isTrue);
+    expect(await db.watchItemMemberships('a').first,hasLength(2));
+  });
 }
