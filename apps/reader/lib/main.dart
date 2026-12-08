@@ -19,6 +19,7 @@ import 'package:shard_media/shard_media.dart' show CachedImage;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:shard_source_rss/shard_source_rss.dart';
+import 'package:shard_source_rss/youtube_handle.dart';
 
 import 'l10n/generated/app_localizations.dart';
 import 'embedded_browser.dart';
@@ -308,7 +309,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       ),
     );
     if (value == null || !mounted) return;
-    final uri = youtubeChannelFeed(value) ?? webUri(value);
+    final handle=youtubeHandle(value);
+    final uri = handle==null ? youtubeChannelFeed(value) ?? webUri(value) : await _resolveHandle(handle);
+    if(!mounted || (handle!=null && uri==null)) return;
     if (uri == null) {
       _message(labels.invalidUrl);
       return;
@@ -327,6 +330,54 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       return;
     }
     await _refresh([uri], discover: true);
+  }
+
+  Future<Uri?> _resolveHandle(String handle) async {
+    final labels=AppLocalizations.of(context)!;
+    var key='';
+    final action=await showDialog<String>(
+      context:context,
+      builder:(context)=>AlertDialog(
+        title:Text(labels.resolveHandle+' '+handle),
+        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          Text(labels.handleExplanation),
+          TextField(obscureText:true,autocorrect:false,enableSuggestions:false,
+            decoration:InputDecoration(labelText:labels.handleApiKey),
+            onChanged:(v)=>key=v.trim()),
+        ])),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(context),child:Text(labels.cancel)),
+          TextButton(onPressed:()=>Navigator.pop(context,'manual'),child:Text(labels.manualChannelId)),
+          FilledButton(onPressed:()=>Navigator.pop(context,'resolve'),child:Text(labels.resolveHandle)),
+        ],
+      ),
+    );
+    if(!mounted || action==null) return null;
+    if(action=='manual') {
+      final id=await _askText(labels.manualChannelId,'');
+      if(!mounted || id==null) return null;
+      final uri=youtubeChannelFeed(id);
+      if(uri==null) _message(labels.invalidUrl);
+      return uri;
+    }
+    if(!_active || key.isEmpty) {
+      _message(labels.handleFailed);
+      return null;
+    }
+    final resolver=YoutubeHandleResolver();
+    final token=CancelToken();
+    _requests.add(token);
+    try {
+      final uri=await resolver.resolve(handle,key,token);
+      return mounted && _active && !token.isCancelled?uri:null;
+    } catch (_) {
+      if(mounted && _active) _message(labels.handleFailed);
+      return null;
+    } finally {
+      key='';
+      _requests.remove(token);
+      resolver.close();
+    }
   }
 
   void _log(DiagnosticEvent event, {DiagnosticSource? source, int? elapsedMs, FailureType? failure}) {
