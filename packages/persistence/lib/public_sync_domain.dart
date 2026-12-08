@@ -21,13 +21,15 @@ class PublicSyncDomain {
   static const contentMode = 'public-rss-content-test-v2';
   static const organizationMode = 'public-rss-organization-test-v3';
   static const templateMode = 'public-rss-portable-templates-test-v4';
-  static const mode = 'public-rss-video-test-v5';
+  static const videoMode = 'public-rss-video-test-v5';
+  static const mode = 'public-rss-video-alias-test-v6';
   final String protocolMode;
-  bool get includesVideo => protocolMode == mode;
+  bool get includesAliases => protocolMode == mode;
+  bool get includesVideo => includesAliases || protocolMode == videoMode;
   bool get includesContent => includesTemplates || protocolMode == organizationMode || protocolMode == contentMode;
   bool get includesOrganization => includesTemplates || protocolMode == organizationMode;
   bool get includesTemplates => includesVideo || protocolMode == templateMode;
-  static bool supportsMode(Object? value) => value == mode || value == templateMode || value == organizationMode || value == contentMode || value == legacyMode;
+  static bool supportsMode(Object? value) => value == mode || value == videoMode || value == templateMode || value == organizationMode || value == contentMode || value == legacyMode;
   static const templateSources = {'rss','youtube','instagram'};
   final ReaderDatabase db;
   final SyncJournal journal;
@@ -60,7 +62,9 @@ class PublicSyncDomain {
   // tracking parameters, handles, ports, credentials or other hosts.
   static bool _channelUrl(String raw) {
     final uri = webUri(raw);
-    final id = uri?.queryParameters['channel_id'];
+    if(uri==null || raw.length>2048) return false;
+    final String? id;
+    try { id=uri.queryParameters['channel_id']; } on FormatException { return false; }
     return id != null && _channelId.hasMatch(id) &&
       raw == Uri.https('www.youtube.com','/feeds/videos.xml',{'channel_id':id}).toString();
   }
@@ -135,6 +139,7 @@ class PublicSyncDomain {
           instance TEXT PRIMARY KEY, local_id TEXT NOT NULL, active INTEGER NOT NULL
         )''');
       await domain._initializeContent();
+      if(domain.includesAliases) await db.delete(db.articleAliases).go();
       await db.setSetting('sync_domain', protocolMode);
       for (final source in sources.where((s) => approvedSourceIds.contains(s.id))) {
         await domain.authorizeSource(source.id);
@@ -204,6 +209,17 @@ class PublicSyncDomain {
       value.trim().isNotEmpty && value.length <= 256 &&
       !value.contains(RegExp(r'[\x00-\x1f\x7f]'));
 
+  static bool _validCanonicalPayload(Map<String,Object?> value) {
+    if(value.length!=2 || !value.containsKey('canonicalUrl') || !value.containsKey('blobHash')) return false;
+    final raw=value['canonicalUrl'];
+    final hash=value['blobHash'];
+    if(raw==null && hash==null) return true;
+    if(raw is! String || hash is! String || !publicUrl(raw)) return false;
+    final uri=webUri(raw);
+    return uri!=null && uri.scheme=='https' && uri.toString()==raw &&
+      RegExp(r'^[a-f0-9]{64}$').hasMatch(hash);
+  }
+
   /// Strict allowlist checked both on received batches and before publication.
   bool permitted(SyncEvent event) {
     if (suspended) return false;
@@ -263,6 +279,9 @@ class PublicSyncDomain {
       if (event.entityType == 'setting' && event.operation == 'patch') {
         return payload.length == 1 && _validSetting(event.entityId,payload['value']);
       }
+    }
+    if(includesAliases && event.entityType=='articleCanonical' && event.operation=='patch') {
+      return _article.hasMatch(event.entityId) && _validCanonicalPayload(payload);
     }
     if(includesTemplates && event.entityType=='template' && event.operation=='patch') {
       return templateSources.contains(event.entityId) && payload.length==1 &&
@@ -395,6 +414,7 @@ class PublicSyncDomain {
     if (item?.url == null || !publicUrl(item!.url!)) return;
     if (localAcquisition) await _clearRemoteMarker(id,'article');
     await _recordText(id,'article',text);
+    if(includesAliases) await _recordCanonical(id,localAcquisition:localAcquisition);
   }
 
   Future<void> _clearRemoteMarker(String id,String kind) =>
@@ -418,7 +438,131 @@ class PublicSyncDomain {
     await _append('content',entity,'patch',{'blobHash':blob.hash});
   }
 
+  /// Canonical evidence uses only a hash already published by the content
+  /// journal. Both members must be eligible independently; no canonical URL
+  /// is transmitted until it is also an authorized, acquired article URL.
+  Future<({String canonical,String hash})?> _localProof(String id) async {
+    if(!await _itemEligible(id) || !_article.hasMatch(id)) return null;
+    final entry=await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
+    final article=await db.getArticle(id);
+    final canonical=webUri(article?.canonicalUrl);
+    final source=webUri(entry?.url);
+    if(article==null || source==null || canonical==null ||
+        canonical.origin!=source.origin || article.plainText.length<120 ||
+        !publicUrl(canonical.toString()) || canonical.scheme!='https') return null;
+    final String hash;
+    try { hash=SyncBlob(article.plainText).hash; } on FormatException { return null; }
+    if((await journal.values('content',id+':article'))?['blobHash']!=hash) return null;
+    final metadata=await journal.values('feedItem',id);
+    if(metadata==null || !_validMetadata(id,metadata) || metadata['url']!=entry?.url) return null;
+    return (canonical:canonical.toString(),hash:hash);
+  }
+
+  Future<void> _publishCanonical(String id,String? canonical,String? hash) async {
+    final payload=<String,Object?>{'canonicalUrl':canonical,'blobHash':hash};
+    final prior=await journal.values('articleCanonical',id);
+    if(prior?['canonicalUrl']==canonical && prior?['blobHash']==hash) return;
+    await _append('articleCanonical',id,'patch',payload);
+  }
+
+  Future<void> _recordCanonical(String id,{required bool localAcquisition}) async {
+    final candidate=await _localProof(id);
+    if(candidate==null) {
+      if(localAcquisition) await _publishCanonical(id,null,null);
+      await reconcileSharedAliases(id);
+      return;
+    }
+    final canonical=Uri.parse(candidate.canonical);
+    final root=stableArticleId(canonical,'',canonical);
+    final rootProof=await _localProof(root);
+    final ownArticle=await db.getArticle(id);
+    final rootArticle=await db.getArticle(root);
+    if(rootProof==null || rootProof.canonical!=candidate.canonical ||
+        rootProof.hash!=candidate.hash || ownArticle==null || rootArticle==null ||
+        ownArticle.markdown!=rootArticle.markdown ||
+        ownArticle.plainText!=rootArticle.plainText) {
+      if(localAcquisition) await _publishCanonical(id,null,null);
+      await reconcileSharedAliases(id);
+      return;
+    }
+    await _publishCanonical(root,rootProof.canonical,rootProof.hash);
+    await _publishCanonical(id,candidate.canonical,candidate.hash);
+    // Opposite acquisition order: when the root becomes available, publish
+    // previously acquired eligible aliases with the same verified extracts.
+    if(id==root) {
+      final candidates=await (db.select(db.articleContents)
+        ..where((t)=>t.canonicalUrl.equals(candidate.canonical))).get();
+      for(final other in candidates) {
+        if(other.itemId==root || other.markdown!=rootArticle.markdown ||
+            other.plainText!=rootArticle.plainText) continue;
+        final proof=await _localProof(other.itemId);
+        if(proof==null || proof.canonical!=candidate.canonical || proof.hash!=candidate.hash) continue;
+        await _publishCanonical(other.itemId,proof.canonical,proof.hash);
+      }
+    }
+    await reconcileSharedAliases(root);
+    if(id!=root) await reconcileSharedAliases(id);
+  }
+
+  /// The logical proof is versioned independently from the local projection.
+  /// Stale proof, a changed content hash, missing parent/source, or an
+  /// unapproved local association makes the item remain distinct.
+  Future<({String canonical,String hash})?> _sharedProof(String id) async {
+    if(!_article.hasMatch(id) || !await _itemEligible(id)) return null;
+    final proof=await journal.values('articleCanonical',id);
+    if(proof==null || !_validCanonicalPayload(proof) || proof['canonicalUrl']==null) return null;
+    final canonical=proof['canonicalUrl'] as String;
+    final hash=proof['blobHash'] as String;
+    final metadata=await journal.values('feedItem',id);
+    if(metadata==null || !_validMetadata(id,metadata)) return null;
+    final source=Uri.parse(metadata['url'] as String);
+    if(source.origin!=Uri.parse(canonical).origin ||
+        (await journal.values('content',id+':article'))?['blobHash']!=hash) return null;
+    final entry=await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
+    if(entry?.url!=source.toString()) return null;
+    final article=await db.getArticle(id);
+    if(article==null || article.plainText.length<120) return null;
+    try {
+      if(SyncBlob(article.plainText).hash!=hash) return null;
+    } on FormatException { return null; }
+    return (canonical:canonical,hash:hash);
+  }
+
+  Future<void> reconcileSharedAliases(String id) async {
+    if(!includesAliases || !_article.hasMatch(id)) return;
+    await (db.delete(db.articleAliases)..where((t)=>
+      t.aliasId.equals(id) | t.canonicalId.equals(id))).go();
+    final proof=await _sharedProof(id);
+    if(proof==null) return;
+    final uri=Uri.parse(proof.canonical);
+    final root=stableArticleId(uri,'',uri);
+    final target=await _sharedProof(root);
+    if(target==null || target.canonical!=proof.canonical || target.hash!=proof.hash) return;
+    Future<void> link(String alias) async {
+      if(alias==root) return;
+      final evidence=await _sharedProof(alias);
+      if(evidence==null || evidence.canonical!=proof.canonical || evidence.hash!=proof.hash) return;
+      await db.into(db.articleAliases).insertOnConflictUpdate(
+        ArticleAliasesCompanion.insert(aliasId:alias,canonicalId:root));
+    }
+    if(id!=root) {
+      await link(id);
+      return;
+    }
+    final candidates=await db.customSelect(
+      "SELECT entity_id FROM sync_field_versions WHERE entity_type='articleCanonical' AND field='canonicalUrl' AND json=?",
+      variables:[Variable<String>(canonicalJson(proof.canonical))]).get();
+    for(final row in candidates) {
+      await link(row.read<String>('entity_id'));
+    }
+  }
+
   Future<void> _materializeItem(String id) async {
+    await _materializeItemData(id);
+    await reconcileSharedAliases(id);
+  }
+
+  Future<void> _materializeItemData(String id) async {
     if (!includesContent) return;
     final metadata = await journal.values('feedItem',id);
     if (metadata == null || !_validMetadata(id,metadata)) return;
@@ -702,6 +846,10 @@ class PublicSyncDomain {
 
   Future<void> materialize(SyncEvent event) async {
     if (!permitted(event)) throw const FormatException('Ineligible remote event');
+    if(event.entityType=='articleCanonical') {
+      await reconcileSharedAliases(event.entityId);
+      return;
+    }
     if(event.entityType=='template') {
       await _materializeTemplate(event.entityId);
       return;

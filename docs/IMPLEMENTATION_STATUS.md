@@ -142,3 +142,7 @@ DAT-02/DAT-03: local feed refresh and cross-source re-acquisition now preserve t
 ## Public YouTube metadata synchronization V5
 
 New explicit test workspace mode extends V4 with authorized YouTube channel IDs, public video metadata and logical state. Exact canonical provider URL forms only; no arbitrary query parameters, video descriptions, transcripts, media or playback positions. Existing V1-V4 consent is not widened. V5 additionally validates URL-derived RSS item identity before state emission. Added isolated two-installation fixtures and legacy permission checks. See ADR-025. CI pending. Alias and concurrent deletion/save convergence remain open.
+
+## Canonical evidence synchronization V6
+
+V6 introduces opt-in, per-article versioned canonical URL/text-hash evidence for independently verified public articles. Both identities must be eligible, the self-canonical target must exist, current blob hashes must match and local extracts must agree. Changed evidence, missing dependencies and local-only associations suppress grouping. Local and remote original IDs remain intact. V1-V5 permissions are unchanged. Tests cover two installations, opposite acquisition order, state updates and revision invalidation. Local retention and richer local text can affect the visible projection. See ADR-026. CI pending; concurrent deletion/save recovery and real server validation remain open.

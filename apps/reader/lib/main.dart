@@ -859,6 +859,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 Text(labels.syncTemplateScope),
               if(_sync.domain==null || _sync.domain?.includesVideo==true)
                 Text(labels.syncVideoScope),
+              if(_sync.domain==null || _sync.domain?.includesAliases==true)
+                Text(labels.syncAliasScope),
               Text(labels.syncPlaintextWarning),
               if (!existing) SwitchListTile(
                 title: Text(create ? labels.syncCreate : labels.syncJoin),
@@ -883,7 +885,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     }),
                   ),
               CheckboxListTile(
-                title: Text(labels.syncConsent + '\n' + labels.syncOrganizationConsent + '\n' + labels.syncTemplateConsent + '\n' + labels.syncVideoConsent),
+                title: Text(labels.syncConsent + '\n' + labels.syncOrganizationConsent + '\n' + labels.syncTemplateConsent + '\n' + labels.syncVideoConsent + '\n' + labels.syncAliasConsent),
                 value: consent,
                 onChanged: (v) => update(() => consent = v ?? false),
               ),

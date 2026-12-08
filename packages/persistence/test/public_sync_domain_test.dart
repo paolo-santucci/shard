@@ -223,4 +223,61 @@ void main() {
     expect(PublicSyncDomain.eligibleSource(sources.firstWhere((s)=>s.url==bad.toString())),isFalse);
     expect(await domain.journal.stage(),isNull);
   });
+
+  test('V6 canonical proof converges in both acquisition orders and revisions invalidate it', () async {
+    final a=ReaderDatabase(NativeDatabase.memory());
+    final b=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(a.close);
+    addTearDown(b.close);
+    final source=Uri.parse('https://public.test/rss');
+    final canonical=Uri.parse('https://public.test/article');
+    final alias=Uri.parse('https://public.test/alternate');
+    final c=stableArticleId(source,'',canonical);
+    final x=stableArticleId(source,'',alias);
+    final date=DateTime.utc(2026,12,8);
+    await a.storePage(source,FeedPage(title:'Public',sourceType:SourceType.rss,items:[
+      for(final url in [canonical,alias])
+        FeedItem(id:stableArticleId(source,'',url),externalId:url.path,title:url.path,
+          kind:ContentKind.article,fetchedAt:date,url:url),
+    ]));
+    final da=await PublicSyncDomain.attach(a,'fixture',joining:false,approvedSourceIds:{source.toString()});
+    final db=await PublicSyncDomain.attach(b,'fixture',joining:true,approvedSourceIds:{});
+    final storage=MemoryStorage();
+    SyncExchange exchange(PublicSyncDomain d)=>SyncExchange(
+      journal:d.journal,storage:storage,workspace:d.workspace,writer:d.writer,
+      permitted:d.permitted,materialize:d.materialize,active:()=>true);
+    final body='Independent public text. '*20;
+    const FeedWindowQuery query=(sourceId:null,folderId:null,sourceType:null,filter:'all',
+      search:'',hiddenShorts:'[]',limit:100,after:null);
+    await a.storeArticle(x,body,body,canonical);
+    expect((await a.watchFeedWindow(query).first).rows,hasLength(2));
+    await a.storeArticle(c,body,body,canonical);
+    expect((await a.watchFeedWindow(query).first).rows.single.entry.id,c);
+    await exchange(da).run();
+    await exchange(db).run();
+    expect((await b.watchFeedWindow(query).first).rows.single.entry.id,c);
+    expect(await b.watchEntries().first,hasLength(2));
+    await b.setSaved(x,true);
+    await exchange(db).run();
+    await exchange(da).run();
+    expect((await a.watchEntryView(c).first)?.state.saved,isTrue);
+    expect((await a.watchStates().first).every((state)=>state.saved),isTrue);
+    // A changed root hash invalidates old alias evidence on both devices.
+    await a.storeArticle(c,body+'Revised.',body+'Revised.',canonical);
+    expect((await a.watchFeedWindow(query).first).rows,hasLength(2));
+    await exchange(da).run();
+    await exchange(db).run();
+    expect((await b.watchFeedWindow(query).first).rows,hasLength(2));
+    // Reverify the alias independently against the revised root.
+    await a.storeArticle(x,body+'Revised.',body+'Revised.',canonical);
+    await exchange(da).run();
+    await exchange(db).run();
+    expect((await b.watchFeedWindow(query).first).rows.single.entry.id,c);
+    // Adding an unapproved local association must hide equivalence locally.
+    final private=Uri.parse('https://public.test/private?token=fixture');
+    await b.storePage(private,FeedPage(title:'Local only',sourceType:SourceType.rss,
+      items:[FeedItem(id:x,externalId:'x',title:'Local',kind:ContentKind.article,
+        fetchedAt:date,url:alias)]));
+    expect((await b.watchFeedWindow(query).first).rows,hasLength(2));
+  });
 }

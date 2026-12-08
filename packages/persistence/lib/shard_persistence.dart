@@ -280,6 +280,7 @@ class ReaderDatabase extends _$ReaderDatabase {
       await _indexEntry(item.id);
       await publicSync?.applyItemState(item.id);
       await publicSync?.recordItem(item.id);
+      await publicSync?.reconcileSharedAliases(item.id);
     }
   });
 
@@ -311,9 +312,13 @@ class ReaderDatabase extends _$ReaderDatabase {
       SELECT a.alias_id,a.canonical_id FROM article_aliases a
       JOIN article_contents x ON x.item_id=a.alias_id
       JOIN article_contents y ON y.item_id=a.canonical_id
-      WHERE x.canonical_url=y.canonical_url
-        AND x.markdown=y.markdown AND x.plain_text=y.plain_text
-        AND NOT EXISTS (SELECT 1 FROM local_settings WHERE key='sync_domain')
+      WHERE x.plain_text=y.plain_text AND (
+        (x.canonical_url=y.canonical_url AND x.markdown=y.markdown
+         AND NOT EXISTS (SELECT 1 FROM local_settings WHERE key='sync_domain'))
+        OR (EXISTS (SELECT 1 FROM local_settings WHERE key='sync_domain'
+             AND value='${PublicSyncDomain.mode}')
+          AND NOT EXISTS (SELECT 1 FROM local_settings WHERE key='sync_suspended' AND value='true'))
+      )
     )
   ''';
   static const _aliasIds = 'SELECT alias_id FROM active_aliases WHERE canonical_id=f.id';
@@ -348,7 +353,7 @@ class ReaderDatabase extends _$ReaderDatabase {
   Future<List<String>> _groupIds(String id) async {
     final rows = await customSelect(
       'WITH $_activeAliases, $_groupRoot SELECT id FROM root UNION ALL '
-      'SELECT alias_id FROM active_aliases WHERE canonical_id=(SELECT id FROM root)',
+      'SELECT alias_id FROM active_aliases WHERE canonical_id=(SELECT id FROM root) ORDER BY 1',
       variables:[Variable<String>(id),Variable<String>(id)],
     ).get();
     return rows.map((r)=>r.read<String>('id')).toList();
@@ -738,6 +743,7 @@ class ReaderDatabase extends _$ReaderDatabase {
             await _removeLocalItem(link.itemId);
           } else {
             await _indexEntry(link.itemId);
+            await publicSync?.reconcileSharedAliases(link.itemId);
           }
         }
       });

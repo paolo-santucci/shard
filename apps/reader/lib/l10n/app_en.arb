@@ -164,5 +164,7 @@
   "syncTemplateScope": "V4 supports explicitly published portable templates, without free text, URLs or local paths. Existing local customizations are preserved.",
   "syncTemplateConsent": "I also authorize receiving portable templates in new V4 workspaces. Publishing each template requires a separate selection.",
   "syncVideoScope": "V5 additionally shares explicitly approved public YouTube channel IDs, video metadata, reading/saved state and export flags. No descriptions, media, transcripts or playback position.",
-  "syncVideoConsent": "I authorize the selected public YouTube channels and their video metadata and logical state for the V5 test workspace."
+  "syncVideoConsent": "I authorize the selected public YouTube channels and their video metadata and logical state for the V5 test workspace.",
+  "syncAliasScope": "V6 also shares verified canonical equivalence evidence for eligible public RSS articles. Original item IDs and state are retained.",
+  "syncAliasConsent": "I authorize the verified canonical URLs and text hashes of approved public RSS articles for V6."
 }
