@@ -20,6 +20,8 @@ import 'package:shard_source_rss/shard_source_rss.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'embedded_browser.dart';
 import 'cached_article_image.dart';
+import 'sync_controller.dart';
+import 'package:shard_persistence/public_sync_domain.dart';
 
 final databaseProvider = Provider<ReaderDatabase>((ref) {
   throw StateError('Database must be provided at the composition root.');
@@ -108,6 +110,8 @@ class ReaderScreen extends ConsumerStatefulWidget {
 class _ReaderScreenState extends ConsumerState<ReaderScreen>
     with WidgetsBindingObserver {
   final _client = PublicFeedClient();
+  late final SyncController _sync;
+  SyncStatus _syncStatus = SyncStatus.disconnected;
   final _requests = <CancelToken>{};
   int _refreshTotal = 0;
   int _refreshDone = 0;
@@ -130,15 +134,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_autoRefresh());
+    _sync = SyncController(ref.read(databaseProvider), (status) {
+      if (mounted) setState(() => _syncStatus = status);
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_initialize());
+    });
+  }
+
+  Future<void> _initialize() async {
+    await _sync.initialize();
+    if (mounted) await _autoRefresh();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
+    _sync.setActive(_active);
     if (!_active) {
       _hiddenAt ??= DateTime.now();
       _cancelled = true;
@@ -157,6 +170,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     for (final token in _requests) { token.cancel(); }
     _articleRequest?.cancel();
     _client.close();
+    _sync.dispose();
     super.dispose();
   }
 
@@ -203,6 +217,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (!mounted || !_active || _refreshing) return;
     try {
       final db = ref.read(databaseProvider);
+      await _sync.run();
+      if (!mounted || !_active) return;
       final sources = await db.getSubscriptions();
       if (!mounted || !_active) return;
       final now = DateTime.now().toUtc();
@@ -279,6 +295,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                        failure.type == FailureType.resourceNotFound
                           ? now.add(const Duration(hours: 1)) : null);
                   if (until != null) await db.blockSource(subscription.id, until);
+                  if (failure.type == FailureType.accessDenied &&
+                      await (_sync.domain?.isSourceAuthorized(subscription.id) ?? Future.value(false))) {
+                    await _sync.suspend();
+                  }
                 }
                 if (active()) failures++;
               } catch (_) {
@@ -290,6 +310,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             }),
       ], active: active, onError: (_, _) { failures++; });
       if (failures > 0 && active()) _message(labels.refreshFailed);
+      if (active()) _sync.schedule();
     } catch (_) {
       if (active()) _message(labels.refreshFailed);
     } finally {
@@ -418,6 +439,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final db = ref.read(databaseProvider);
     final labels = AppLocalizations.of(context)!;
     switch (action) {
+      case 'sync':
+        await _authorizeSource(source);
       case 'refresh':
         await _refresh([Uri.parse(source.url)]);
       case 'pause':
@@ -530,6 +553,120 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       }
     } catch (_) {
       if (mounted) _message(labels.invalidTemplate);
+    }
+  }
+
+  String _syncLabel(AppLocalizations labels) => switch (_syncStatus) {
+    SyncStatus.disconnected => labels.syncDisconnected,
+    SyncStatus.ready => labels.syncReady,
+    SyncStatus.running => labels.syncRunning,
+    SyncStatus.success => labels.syncSuccess,
+    SyncStatus.failed => labels.syncFailed,
+    SyncStatus.suspended => labels.syncSuspended,
+  };
+
+  Future<void> _syncSettings() async {
+    final labels = AppLocalizations.of(context)!;
+    final db = ref.read(databaseProvider);
+    final sources = (await db.getSubscriptions())
+        .where(PublicSyncDomain.eligibleSource).toList();
+    if (!mounted) return;
+    var root = '';
+    var username = '';
+    var password = '';
+    var create = true;
+    var consent = false;
+    final selected = <String>{};
+    final existing = _sync.available;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text(labels.syncSettings),
+          content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_syncLabel(labels)),
+              Text(labels.syncScope),
+              Text(labels.syncPlaintextWarning),
+              if (!existing) SwitchListTile(
+                title: Text(create ? labels.syncCreate : labels.syncJoin),
+                value: create,
+                onChanged: (v) => update(() => create = v),
+              ),
+              TextFormField(decoration: InputDecoration(labelText: labels.syncRoot),
+                onChanged: (v) => root = v),
+              TextFormField(decoration: InputDecoration(labelText: labels.syncUsername),
+                onChanged: (v) => username = v),
+              TextFormField(decoration: InputDecoration(labelText: labels.syncPassword),
+                obscureText: true, onChanged: (v) => password = v),
+              if (!existing && create)
+                for (final source in sources)
+                  CheckboxListTile(
+                    value: selected.contains(source.id),
+                    title: Text(source.name),
+                    subtitle: Text(source.url),
+                    onChanged: (v) => update(() {
+                      if (v == true) { selected.add(source.id); }
+                      else { selected.remove(source.id); }
+                    }),
+                  ),
+              CheckboxListTile(
+                title: Text(labels.syncConsent),
+                value: consent,
+                onChanged: (v) => update(() => consent = v ?? false),
+              ),
+              if (existing) Wrap(children: [
+                TextButton(onPressed: () => Navigator.pop(context,'run'), child: Text(labels.syncNow)),
+                TextButton(onPressed: () => Navigator.pop(context,'disconnect'), child: Text(labels.syncDisconnect)),
+              ]),
+            ],
+          ))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: Text(labels.cancel)),
+            FilledButton(onPressed: consent && root.trim().isNotEmpty ?
+              () => Navigator.pop(context,'configure') : null, child: Text(labels.confirm)),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    try {
+      if (action == 'run') {
+        await _sync.run();
+      } else if (action == 'disconnect') {
+        await _sync.disconnect();
+      } else {
+        await _sync.configure(root:Uri.parse(root.trim()),username:username,
+          password:password,create:!existing && create,consent:consent,
+          approvedSourceIds:selected);
+      }
+    } catch (_) {
+      if (mounted) _message(labels.syncFailed);
+    } finally {
+      password = '';
+    }
+  }
+
+  Future<void> _authorizeSource(Subscription source) async {
+    final labels = AppLocalizations.of(context)!;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(labels.syncAuthorize),
+        content: Text(source.name + '\n' + labels.syncConsent + '\n' + labels.syncPlaintextWarning),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context,false), child: Text(labels.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context,true), child: Text(labels.confirm)),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    try {
+      await _sync.authorize(source.id);
+      if (mounted) _message(labels.syncReady);
+    } catch (_) {
+      if (mounted) _message(labels.syncFailed);
     }
   }
 
@@ -648,6 +785,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             TextButton(onPressed: () async { await _templates(); }, child: Text(labels.templates)),
             TextButton(onPressed: _advancedSettings, child: Text(labels.advancedRefresh)),
             TextButton(onPressed: _storageSettings, child: Text(labels.storageSettings)),
+            TextButton(onPressed: _syncSettings, child: Text(labels.syncSettings)),
             TextFormField(initialValue: path,
               decoration: InputDecoration(labelText: labels.vaultPath),
               onChanged: (v) => path = v),
@@ -934,6 +1072,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             trailing: PopupMenuButton<String>(
               onSelected: (action) => unawaited(_sourceAction(source, action)),
               itemBuilder: (_) => [
+                if (_sync.available && PublicSyncDomain.eligibleSource(source))
+                  PopupMenuItem(value:'sync',child:Text(labels.syncAuthorize)),
                 PopupMenuItem(value:'refresh',child:Text(labels.refresh)),
                 PopupMenuItem(value:'pause',child:Text(source.enabled ? labels.pause : labels.resume)),
                 PopupMenuItem(value:'rename',child:Text(labels.rename)),
@@ -1072,6 +1212,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             decoration: InputDecoration(hintText: labels.search, prefixIcon: const Icon(Icons.search)),
             onChanged: (value) => setState(() => _query = value),
           )),
+          IconButton(tooltip: _syncLabel(labels), onPressed: _syncSettings,
+            icon: Icon(_syncStatus == SyncStatus.success ? Icons.cloud_done :
+                _syncStatus == SyncStatus.failed || _syncStatus == SyncStatus.suspended ?
+                Icons.cloud_off : Icons.cloud_sync)),
           IconButton(tooltip: labels.settings, onPressed: _settings, icon: const Icon(Icons.settings)),
           if (_refreshing)
             IconButton(

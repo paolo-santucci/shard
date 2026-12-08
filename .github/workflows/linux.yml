@@ -13,7 +13,7 @@ jobs:
     steps:
       - name: Native dependencies
         run: |
-          dnf -y install git curl ca-certificates unzip xz tar gzip clang cmake ninja-build make gcc-c++ pkgconf-pkg-config gtk3-devel webkit2gtk4.1-devel sqlite-devel libstdc++-devel mesa-libGL-devel mesa-libEGL-devel xorg-x11-server-Xvfb xauth python3 which findutils
+          dnf -y install git curl ca-certificates unzip xz tar gzip clang cmake ninja-build make gcc-c++ pkgconf-pkg-config gtk3-devel webkit2gtk4.1-devel libsecret-devel jsoncpp-devel sqlite-devel libstdc++-devel mesa-libGL-devel mesa-libEGL-devel xorg-x11-server-Xvfb xauth python3 which findutils
       - uses: actions/checkout@v4
       - name: Install pinned Flutter
         run: |
