@@ -26,7 +26,7 @@ class SyncJournal {
         json TEXT NOT NULL, outgoing INTEGER NOT NULL,
         PRIMARY KEY(writer,sequence)
       )''');
-    await db.customStatement('''
+    await db.customStatement(r'''
       CREATE INDEX IF NOT EXISTS sync_create_instance
       ON sync_events(json_extract(json,'$.entityId'))
       WHERE json_extract(json,'$.entityType')='subscription'

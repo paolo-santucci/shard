@@ -328,7 +328,7 @@ class PublicSyncDomain {
   /// Read the validated immutable create event, since its field projection
   /// was removed by delete-wins. No new content is emitted for orphan items.
   Future<bool> _hasDeletedSource(String id) async {
-    final rows=await db.customSelect('''
+    final rows=await db.customSelect(r'''
       SELECT DISTINCT json_extract(e.json,'$.payload.sourceType') AS source_type,
              json_extract(e.json,'$.payload.url') AS url
       FROM sync_field_versions v

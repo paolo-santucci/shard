@@ -150,3 +150,5 @@ V6 introduces opt-in, per-article versioned canonical URL/text-hash evidence for
 ## Saved-item recovery across subscription deletion
 
 V6 now recovers eligible saved orphan items from the journal after concurrent local removal and remote save, including a tombstone received before its create. No subscription resurrection; historical unsaved orphans are not imported into fresh installs. Existing authorized retained items can synchronize logical state but not new content. Duplicate-source edits apply to all active instances. Registered the canonical evidence entity in the common codec. Added a three-installation reversed-writer fixture. See ADR-027. V5 Fedora run 48169829479 passed; V6 changes pending CI.
+
+Fixed Dart interpolation of SQLite JSON paths in the retained-source provenance query and index. The earlier run 48170978882 stopped at format parsing; the correction requires a new CI run.
