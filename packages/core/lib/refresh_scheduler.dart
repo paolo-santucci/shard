@@ -75,7 +75,8 @@ class RefreshScheduler {
             if (job.provider == RefreshProvider.rss) {
               hosts.update(job.uri.host, (n) => n - 1);
             }
-            running.remove(job);
+            // The task is already observed by Future.any below.
+            unawaited(running.remove(job));
           }
         });
         running[job] = task;

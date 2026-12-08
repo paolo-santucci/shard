@@ -41,7 +41,13 @@ Stream<ConnectivityHint> platformConnectivityHints() {
     onListen: () => unawaited(start()),
     onCancel: () async {
       stopped = true;
-      await subscription?.cancel();
+      try {
+        await subscription?.cancel();
+      } finally {
+        // A cancelled listener does not need to drain the controller. Do not
+        // await close here: its completion can depend on cancellation itself.
+        unawaited(controller.close());
+      }
     },
   );
   return controller.stream;

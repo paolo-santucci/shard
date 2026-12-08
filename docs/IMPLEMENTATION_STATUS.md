@@ -124,3 +124,5 @@ New V4 workspaces can explicitly publish structural export templates (three sour
 ## Event-driven connectivity recovery
 
 REF-01: integrated platform connectivity hints with a pure Dart reconnect gate. Offline-to-available edges coalesce into one eligible foreground refresh (including WebDAV); busy/hidden states defer, and cooldowns remain enforced. No polling, external reachability probe or daemon. Missing platform signals fall back to startup/manual refresh. Removed the two redundant imports reported by the last successful CI. New gate tests committed; Fedora CI and live NetworkManager behavior are not yet verified. See ADR-022.
+
+Connectivity follow-up: the first Fedora run 48074209981 passed bootstrap and package tests but stopped at Flutter's close_sinks diagnostic. Explicitly close the controller on cancellation and mark the scheduler's already-observed removed future as unawaited. Revalidation pending.
