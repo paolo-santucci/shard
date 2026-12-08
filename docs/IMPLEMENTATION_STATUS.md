@@ -84,3 +84,7 @@ The integrated public RSS V2 workspace and updated secure-storage plugin passed 
 Subsequent code adds local-only Instagram profile bookmarks (no automatic HTTP refresh) and offline subscription JSON import with validation, idempotent URL handling and folder membership merge. Restore remains CLI-only, deliberately offline and disconnected. Those later changes have separate CI runs, not covered by the cited green revision.
 
 Outstanding before full prototype acceptance: full folder/logical-setting sync, cross-source verified canonical aliases, scroll anchoring/reconnect, structured diagnostics, complete backup UI and actual crash/recovery testing, live WebDAV/keyring and graphical validation, native direct multimedia evaluation, Shorts classification/filtering, provider authorization and feasibility, 100k performance benchmark, and release/license inventory. See PROVIDER_GATES.md. Do not equate the green build with full acceptance or request user testing as a substitute for missing implementation.
+
+## Local diagnostics and refresh visibility
+
+REF-06/07: bounded local JSON-lines diagnostics accept typed events only, with date, category, elapsed time and numeric failure code. No URL, source identifier, content, exception text or credential is logged. Seven calendar days / 20 MB rotation; copy and clear in settings. Per-source outcome and last success are visible in navigation. Ctrl+F/N/E added. Tests cover rotation and schema redaction. CI pending.

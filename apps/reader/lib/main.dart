@@ -21,7 +21,10 @@ import 'l10n/generated/app_localizations.dart';
 import 'embedded_browser.dart';
 import 'cached_article_image.dart';
 import 'sync_controller.dart';
+import 'diagnostics.dart';
 import 'package:shard_persistence/public_sync_domain.dart';
+
+final diagnosticsProvider = Provider<DiagnosticLog?>((ref) => null);
 
 final databaseProvider = Provider<ReaderDatabase>((ref) {
   throw StateError('Database must be provided at the composition root.');
@@ -73,7 +76,8 @@ Future<void> main() async {
   final cacheMb = int.tryParse(await db.getSetting('cache_limit_mb') ?? '') ?? 500;
   await cache.setLimit(cacheMb.clamp(0, 10000) * 1000000);
   runApp(ProviderScope(
-    overrides: [databaseProvider.overrideWithValue(db)],
+    overrides: [databaseProvider.overrideWithValue(db),
+      diagnosticsProvider.overrideWithValue(DiagnosticLog(Directory(directory.path + Platform.pathSeparator + 'diagnostics')))],
     child: const ShardApp(),
   ));
 }
@@ -115,6 +119,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   final _requests = <CancelToken>{};
   int _refreshTotal = 0;
   int _refreshDone = 0;
+  final _sourceStatus = <String, (DiagnosticEvent, FailureType?)>{};
+  final _searchFocus = FocusNode();
   CancelToken? _articleRequest;
   DateTime? _hiddenAt;
   String _query = '';
@@ -135,7 +141,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _sync = SyncController(ref.read(databaseProvider), (status) {
-      if (mounted) setState(() => _syncStatus = status);
+      if (mounted) {
+        setState(() => _syncStatus = status);
+        _log(switch (status) {
+          SyncStatus.disconnected => DiagnosticEvent.syncDisconnected,
+          SyncStatus.ready => DiagnosticEvent.syncReady,
+          SyncStatus.running => DiagnosticEvent.syncRunning,
+          SyncStatus.success => DiagnosticEvent.syncSuccess,
+          SyncStatus.failed => DiagnosticEvent.syncFailure,
+          SyncStatus.suspended => DiagnosticEvent.syncSuspended,
+        });
+      }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_initialize());
@@ -171,6 +187,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _articleRequest?.cancel();
     _client.close();
     _sync.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -219,6 +236,50 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       return;
     }
     await _refresh([uri], discover: true);
+  }
+
+  void _log(DiagnosticEvent event, {DiagnosticSource? source, int? elapsedMs, FailureType? failure}) {
+    final log = ref.read(diagnosticsProvider);
+    if (log != null) {
+      unawaited(log.record(event,source:source,elapsedMs:elapsedMs,failureCode:failure?.index)
+        .catchError((Object _) {}));
+    }
+  }
+
+  void _refreshStatus(Uri uri, DiagnosticEvent event, Stopwatch watch, {FailureType? failure}) {
+    if (!mounted) return;
+    final source = uri.host == 'www.youtube.com' || uri.host == 'youtube.com'
+        ? DiagnosticSource.youtube : DiagnosticSource.rss;
+    setState(() => _sourceStatus[uri.toString()] = (event,failure));
+    _log(event,source:source,elapsedMs:watch.elapsedMilliseconds,failure:failure);
+  }
+
+  String _sourceSubtitle(Subscription source, AppLocalizations labels) {
+    if (source.sourceType == 'instagram') return labels.instagramManual;
+    final status = _sourceStatus[source.url];
+    final parts = <String>[source.sourceType];
+    if (source.lastRefresh != null) {
+      final local = source.lastRefresh!.toLocal();
+      final material = MaterialLocalizations.of(context);
+      parts.add(labels.lastSuccess + ': ' + material.formatShortDate(local) + ' ' +
+          material.formatTimeOfDay(TimeOfDay.fromDateTime(local)));
+    }
+    if (status != null) {
+      final (event,failure) = status;
+      parts.add(switch (event) {
+        DiagnosticEvent.refreshSuccess => labels.refreshSuccess,
+        DiagnosticEvent.refreshCancelled => labels.refreshCancelled,
+        DiagnosticEvent.refreshSkipped => labels.refreshCooldown,
+        _ => switch (failure) {
+          FailureType.rateLimited => labels.refreshRateLimited,
+          FailureType.accessDenied => labels.refreshAccessDenied,
+          FailureType.resourceNotFound => labels.refreshNotFound,
+          FailureType.timeout => labels.refreshTimeout,
+          _ => labels.refreshFailed,
+        },
+      });
+    }
+    return parts.join('\n');
   }
 
   void _message(String value) {
@@ -282,17 +343,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               final subscription = previous[uri.toString()];
               final now = DateTime.now().toUtc();
               final token = CancelToken();
+              final elapsed = Stopwatch()..start();
               _requests.add(token);
               try {
-                if (!active() || (subscription?.blockedUntil != null &&
-                    now.isBefore(subscription!.blockedUntil!))) return;
+                if (!active()) return;
+                if (subscription?.blockedUntil != null && now.isBefore(subscription!.blockedUntil!)) {
+                  _refreshStatus(uri, DiagnosticEvent.refreshSkipped, elapsed);
+                  return;
+                }
                 final result = await _client.fetchConditional(
                   uri, token,
                   etag: subscription?.etag,
                   lastModified: subscription?.lastModified,
                   discover: discover && subscription == null,
                 );
-                if (!active() || token.isCancelled) return;
+                if (!active() || token.isCancelled) {
+                  _refreshStatus(uri,DiagnosticEvent.refreshCancelled,elapsed);
+                  return;
+                }
                 if (result.page != null) {
                   await db.storePage(
                     subscription == null ? result.uri : uri, result.page!,
@@ -302,7 +370,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 } else if (subscription != null) {
                   await db.markRefreshed(subscription.id);
                 }
+                _refreshStatus(uri,DiagnosticEvent.refreshSuccess,elapsed);
               } on SourceFailure catch (failure) {
+                _refreshStatus(uri,token.isCancelled ? DiagnosticEvent.refreshCancelled : DiagnosticEvent.refreshFailure,elapsed,failure:failure.type);
                 if (subscription != null && active()) {
                   final until = failure.retryAfter ??
                       (failure.type == FailureType.accessDenied ||
@@ -316,6 +386,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 }
                 if (active()) failures++;
               } catch (_) {
+                _refreshStatus(uri,DiagnosticEvent.refreshFailure,elapsed);
                 if (active()) failures++;
               } finally {
                 _requests.remove(token);
@@ -362,6 +433,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       }
     } catch (_) {
       // The cached feed preview remains readable.
+      if (mounted && !token.isCancelled) _log(DiagnosticEvent.articleFailure,source:DiagnosticSource.rss);
     } finally {
       if (mounted && identical(_articleRequest, token)) {
         _articleRequest = null;
@@ -686,6 +758,41 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
+  Future<void> _diagnosticSettings() async {
+    final labels = AppLocalizations.of(context)!;
+    final log = ref.read(diagnosticsProvider);
+    if (log == null) return;
+    try {
+      final contents = await log.export();
+      if (!mounted) return;
+      final action = await showDialog<String>(
+        context:context,
+        builder:(context)=>AlertDialog(
+          title:Text(labels.diagnostics),
+          content:SizedBox(width:650,child:Column(mainAxisSize:MainAxisSize.min,children:[
+            Text(labels.diagnosticsPrivacy),
+            const SizedBox(height:12),
+            Flexible(child:SingleChildScrollView(child:SelectableText(
+              contents.isEmpty ? labels.diagnosticsEmpty : contents))),
+          ])),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(context,'clear'),child:Text(labels.clearDiagnostics)),
+            TextButton(onPressed:()=>Navigator.pop(context,'copy'),child:Text(labels.copyDiagnostics)),
+            FilledButton(onPressed:()=>Navigator.pop(context),child:Text(labels.cancel)),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (action=='copy') {
+        await Clipboard.setData(ClipboardData(text:contents));
+      } else if (action=='clear') {
+        await log.clear();
+      }
+    } catch (_) {
+      if (mounted) _message(labels.refreshFailed);
+    }
+  }
+
   Future<void> _storageSettings() async {
     final db = ref.read(databaseProvider);
     final labels = AppLocalizations.of(context)!;
@@ -802,6 +909,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             TextButton(onPressed: _advancedSettings, child: Text(labels.advancedRefresh)),
             TextButton(onPressed: _storageSettings, child: Text(labels.storageSettings)),
             TextButton(onPressed: _syncSettings, child: Text(labels.syncSettings)),
+            TextButton(onPressed: _diagnosticSettings, child: Text(labels.diagnostics)),
             TextFormField(initialValue: path,
               decoration: InputDecoration(labelText: labels.vaultPath),
               onChanged: (v) => path = v),
@@ -985,6 +1093,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     try {
       await action();
     } catch (_) {
+      if (mounted) _log(DiagnosticEvent.localWriteFailure);
       _message(labels.refreshFailed);
     }
   }
@@ -1084,7 +1193,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           ListTile(
             selected: _sourceId == source.id,
             title: Text(source.name),
-            subtitle: Text(source.sourceType == 'instagram' ? labels.instagramManual : source.sourceType),
+            subtitle: Text(_sourceSubtitle(source,labels)),
+            isThreeLine: source.lastRefresh != null && _sourceStatus.containsKey(source.url),
             trailing: PopupMenuButton<String>(
               onSelected: (action) => unawaited(_sourceAction(source, action)),
               itemBuilder: (_) => [
@@ -1220,6 +1330,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
 
     return CallbackShortcuts(bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchFocus.requestFocus,
+      const SingleActivator(LogicalKeyboardKey.keyN, control: true): () { if (!_refreshing) unawaited(_add()); },
+      const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
+        if (selectedEntry != null && !_exporting) {
+          final ids = memberships.where((m)=>m.itemId==selectedEntry.id).map((m)=>m.subscriptionId).toSet();
+          final names = subscriptions.where((s)=>ids.contains(s.id)).map((s)=>s.name).toList()..sort();
+          unawaited(_export(selectedEntry,names.isEmpty?'Shard':names.first));
+        }
+      },
       const SingleActivator(LogicalKeyboardKey.keyR, control: true): () {
         if (!_refreshing) unawaited(_refresh(subscriptions.where((s) => s.enabled).map((s) => Uri.parse(s.url)).toList()));
       },
@@ -1228,6 +1347,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         title: Text(labels.appTitle),
         actions: [
           SizedBox(width: 180, child: TextField(
+            focusNode: _searchFocus,
             decoration: InputDecoration(hintText: labels.search, prefixIcon: const Icon(Icons.search)),
             onChanged: (value) => setState(() => _query = value),
           )),

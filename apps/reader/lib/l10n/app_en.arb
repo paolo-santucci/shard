@@ -106,5 +106,18 @@
   "syncLegacyScope": "Legacy workspace: subscriptions and reading state only; no article content.",
   "instagramInvalid": "Enter an HTTPS Instagram profile URL without query parameters.",
   "instagramManual": "Manual profile bookmark; automatic posts and stories unavailable.",
-  "instagramOpen": "Open Instagram profile"
+  "instagramOpen": "Open Instagram profile",
+  "diagnostics": "Local diagnostics",
+  "diagnosticsPrivacy": "Only event types, UTC times, source categories, duration and numeric failure codes. Kept for seven calendar days, at most 20 MB. Nothing is sent remotely.",
+  "diagnosticsEmpty": "No diagnostic records.",
+  "clearDiagnostics": "Clear local logs",
+  "copyDiagnostics": "Copy JSON lines",
+  "lastSuccess": "Last success",
+  "refreshSuccess": "Updated",
+  "refreshCancelled": "Cancelled",
+  "refreshCooldown": "Waiting for cooldown",
+  "refreshRateLimited": "Rate limited",
+  "refreshAccessDenied": "Access denied",
+  "refreshNotFound": "Source not found",
+  "refreshTimeout": "Timed out"
 }

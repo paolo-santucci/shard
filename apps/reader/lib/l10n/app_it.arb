@@ -106,5 +106,18 @@
   "syncLegacyScope": "Workspace precedente: solo sottoscrizioni e stato di lettura, senza testi degli articoli.",
   "instagramInvalid": "Inserisci un URL HTTPS di un profilo Instagram senza parametri.",
   "instagramManual": "Profilo consultabile manualmente; post e storie automatici non disponibili.",
-  "instagramOpen": "Apri profilo Instagram"
+  "instagramOpen": "Apri profilo Instagram",
+  "diagnostics": "Diagnostica locale",
+  "diagnosticsPrivacy": "Solo tipi di evento, date UTC, categorie delle sorgenti, durata e codici numerici di errore. Conservati per sette giorni di calendario, massimo 20 MB. Nessun invio remoto.",
+  "diagnosticsEmpty": "Nessun evento diagnostico.",
+  "clearDiagnostics": "Cancella log locali",
+  "copyDiagnostics": "Copia righe JSON",
+  "lastSuccess": "Ultimo aggiornamento riuscito",
+  "refreshSuccess": "Aggiornato",
+  "refreshCancelled": "Annullato",
+  "refreshCooldown": "In attesa del limite di aggiornamento",
+  "refreshRateLimited": "Limite richieste raggiunto",
+  "refreshAccessDenied": "Accesso negato",
+  "refreshNotFound": "Sorgente non trovata",
+  "refreshTimeout": "Tempo scaduto"
 }
