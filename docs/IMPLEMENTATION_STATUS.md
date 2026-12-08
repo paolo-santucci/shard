@@ -75,3 +75,12 @@ Added bounded canonical JSON/GZIP text blobs, SHA-256 integrity verification, du
 ## Authorized public RSS text sync
 
 V2 test workspaces add eligible public article metadata, source associations, bounded plain-text feed/extracted article blobs and dependency-delayed materialization. Received text is safely escaped; richer original local markup is retained. Local eviction is respected unless a remote saved/unread state warrants recovery. Existing V1 workspace consent remains state-only. URL query strings are excluded conservatively; oversize texts stay local. Tests expanded to cover remote materialization before independent acquisition. Folders/settings/social data and full fidelity Markdown sync remain open. No real data uploaded during authoring. CI pending.
+
+
+## December 8 integration checkpoint
+
+The integrated public RSS V2 workspace and updated secure-storage plugin passed the Fedora release CI at commit e44d67cf91d9c9007df52d11f21a2f05988bd8dc (run https://github.com/paolo-santucci/shard/actions/runs/48012222675). This validates the repository's analysis, automated tests and Linux release build on that revision; it does not prove live WebDAV, native keyring, graphical player or provider behavior. The old native plugin failed on Fedora 44 Clang; upgraded flutter_secure_storage from 9.2.4 to 10.3.4, without suppressing build warnings. Fixed a duplicated Dart source segment in the V2 validator.
+
+Subsequent code adds local-only Instagram profile bookmarks (no automatic HTTP refresh) and offline subscription JSON import with validation, idempotent URL handling and folder membership merge. Restore remains CLI-only, deliberately offline and disconnected. Those later changes have separate CI runs, not covered by the cited green revision.
+
+Outstanding before full prototype acceptance: full folder/logical-setting sync, cross-source verified canonical aliases, scroll anchoring/reconnect, structured diagnostics, complete backup UI and actual crash/recovery testing, live WebDAV/keyring and graphical validation, native direct multimedia evaluation, Shorts classification/filtering, provider authorization and feasibility, 100k performance benchmark, and release/license inventory. See PROVIDER_GATES.md. Do not equate the green build with full acceptance or request user testing as a substitute for missing implementation.

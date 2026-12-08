@@ -13,7 +13,7 @@ cd apps/reader
 flutter run -d linux
 ```
 
-The current build is an initial vertical slice, not the complete prototype. It supports manually fetching public RSS/Atom and YouTube channel-ID feeds, local SQLite entries and read/saved state. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for missing features and validation limits. No backend, background service or telemetry.
+The current build is an integrated Linux prototype in development, not a fully validated release. It supports public RSS/Atom and YouTube channel-ID feeds, local search and organization, Obsidian export with templates and authorized attachments, configurable foreground refresh and retention, offline backup/restore and an opt-in experimental public RSS WebDAV workspace. Instagram profile bookmarks open manually in the browser; automated Instagram acquisition and YouTube transcript retrieval remain unavailable. See [implementation status](docs/IMPLEMENTATION_STATUS.md), [recovery instructions](docs/BACKUP.md) and [provider gate report](docs/PROVIDER_GATES.md) for precise limitations. No backend, background service or telemetry.
 
 ## Documentation
 
