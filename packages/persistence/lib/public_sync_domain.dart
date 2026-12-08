@@ -115,7 +115,7 @@ class PublicSyncDomain {
   }
 
   static bool _validMetadata(Map<String,Object?> payload) =>
-      payload.length == 5 &&
+      payload.length == 5 && payload.keys.toSet().containsAll({'title','url','author','publishedAt','fetchedAt'}) &&
       payload['title'] is String && (payload['title'] as String).length <= 4096 &&
       payload['url'] is String && publicUrl(payload['url'] as String) &&
       (payload['author'] == null || (payload['author'] is String &&
@@ -235,6 +235,9 @@ class PublicSyncDomain {
       ..where((t) => t.subscriptionId.equals(localId))).get();
     for (final link in items) {
       if (!await _itemEligible(link.itemId)) continue;
+      await recordItem(link.itemId, localAcquisition:false);
+      final article = await db.getArticle(link.itemId);
+      if (article != null) await recordArticle(link.itemId,article.plainText,localAcquisition:false);
       final state = await (db.select(db.itemStates)
         ..where((t) => t.itemId.equals(link.itemId))).getSingleOrNull();
       if (state == null) continue;
@@ -246,6 +249,134 @@ class PublicSyncDomain {
       if (state.exported) await recordExport(link.itemId);
     }
   });
+
+  /// Only explicitly approved, public URL articles are eligible. Original feed
+  /// HTML and richer local reader markup are never replaced with remote HTML.
+  Future<void> recordItem(String id,{bool localAcquisition=true}) async {
+    if (!includesContent || !await _itemEligible(id)) return;
+    final item = await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
+    if (item == null || item.kind != 'article' || item.url == null || !publicUrl(item.url!)) return;
+    final previous = await journal.values('feedItem',id);
+    final metadata = <String,Object?>{
+      'url':item.url,'title':item.title,'author':item.author,
+      'publishedAt':item.publishedAt?.toUtc().toIso8601String(),
+      'fetchedAt':previous?['fetchedAt'] ?? item.fetchedAt.toUtc().toIso8601String(),
+    };
+    if (!_validMetadata(metadata)) return;
+    if (previous == null || canonicalJson(previous)!=canonicalJson(metadata)) {
+      await _append('feedItem',id,'patch',metadata);
+    }
+    final memberships = await (db.select(db.feedEntrySources)
+      ..where((t)=>t.itemId.equals(id))).get();
+    for (final membership in memberships) {
+      for (final instance in await _instances(membership.subscriptionId)) {
+        final relation = id + ':' + instance;
+        if ((await journal.values('feedItemSource',relation))?['present'] != true) {
+          await _append('feedItemSource',relation,'patch',{'present':true});
+        }
+      }
+    }
+    if (localAcquisition) await _clearRemoteMarker(id,'feed');
+    final plain = formatFeedContent(item.feedContent,Uri.parse(item.url!)).plainText;
+    await _recordText(id,'feed',plain);
+  }
+
+  Future<void> recordArticle(String id,String text,{bool localAcquisition=true}) async {
+    if (!includesContent || !await _itemEligible(id)) return;
+    final item = await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
+    if (item?.url == null || !publicUrl(item!.url!)) return;
+    if (localAcquisition) await _clearRemoteMarker(id,'article');
+    await _recordText(id,'article',text);
+  }
+
+  Future<void> _clearRemoteMarker(String id,String kind) =>
+      db.customStatement('DELETE FROM sync_materialized_content WHERE item_id=? AND kind=?',[id,kind]);
+
+  Future<void> _recordText(String id,String kind,String text) async {
+    if (text.isEmpty) return;
+    final SyncBlob blob;
+    final List<int> encoded;
+    try {
+      blob = SyncBlob(text);
+      encoded = blob.encode();
+    } on FormatException {
+      // Oversized content remains local; never fail a confirmed user mutation
+      // merely because an optional sync representation exceeds the wire limit.
+      return;
+    }
+    final entity = id + ':' + kind;
+    if ((await journal.values('content',entity))?['blobHash'] == blob.hash) return;
+    await journal.cacheBlob(blob.hash,Uint8List.fromList(encoded));
+    await _append('content',entity,'patch',{'blobHash':blob.hash});
+  }
+
+  Future<void> _materializeItem(String id) async {
+    if (!includesContent) return;
+    final metadata = await journal.values('feedItem',id);
+    if (metadata == null || !_validMetadata(metadata)) return;
+    final rows = await db.customSelect('''
+      SELECT DISTINCT l.local_id FROM sync_field_versions v
+      JOIN sync_source_links l ON l.instance=substr(v.entity_id,-32)
+      WHERE v.entity_type='feedItemSource' AND v.entity_id LIKE ?
+        AND v.field='present' AND v.json='true' AND l.active=1
+      ''',variables:[Variable<String>(id + ':%')]).get();
+    final sources = rows.map((r)=>r.read<String>('local_id')).toSet();
+    if (sources.isEmpty) return;
+    final state = await journal.values('feedItemState',id);
+    final evicted = await (db.select(db.evictedEntries)
+      ..where((t)=>t.itemId.equals(id))).getSingleOrNull();
+    if (evicted != null) {
+      if (state?['saved'] != true && state?['read'] != false) return;
+      await (db.delete(db.evictedEntries)..where((t)=>t.itemId.equals(id))).go();
+    }
+    final existing = await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingleOrNull();
+    if (existing != null && !await _itemEligible(id)) return;
+    await db.into(db.feedEntries).insertOnConflictUpdate(FeedEntriesCompanion.insert(
+      id:id,externalId:existing?.externalId ?? id,title:metadata['title'] as String,
+      kind:'article',url:Value(metadata['url'] as String),
+      publishedAt:Value(metadata['publishedAt'] == null ? null :
+        DateTime.parse(metadata['publishedAt'] as String)),
+      fetchedAt:DateTime.parse(metadata['fetchedAt'] as String),
+      feedContent:existing?.feedContent ?? '',author:Value(metadata['author'] as String?),
+    ));
+    for (final source in sources) {
+      await db.into(db.feedEntrySources).insert(
+        FeedEntrySourcesCompanion.insert(itemId:id,subscriptionId:source),
+        mode:InsertMode.insertOrIgnore);
+    }
+    await db.into(db.itemStates).insert(ItemStatesCompanion.insert(itemId:id),
+      mode:InsertMode.insertOrIgnore);
+    await _materializeText(id,'feed');
+    await _materializeText(id,'article');
+    await db.reindexItem(id);
+    await applyItemState(id);
+  }
+
+  Future<void> _materializeText(String id,String kind) async {
+    final hash = (await journal.values('content',id+':'+kind))?['blobHash'];
+    if (hash is! String) return;
+    final marker = await db.customSelect(
+      'SELECT hash FROM sync_materialized_content WHERE item_id=? AND kind=?',
+      variables:[Variable<String>(id),Variable<String>(kind)]).getSingleOrNull();
+    if (marker?.read<String>('hash') == hash) return;
+    final blob = await journal.readBlob(hash);
+    if (blob == null) throw StateError('Referenced content blob is missing');
+    if (kind == 'feed') {
+      final item = await (db.select(db.feedEntries)..where((t)=>t.id.equals(id))).getSingle();
+      if (marker == null && item.feedContent.isNotEmpty) return;
+      final safe = const HtmlEscape().convert(blob.text);
+      await (db.update(db.feedEntries)..where((t)=>t.id.equals(id))).write(
+        FeedEntriesCompanion(feedContent:Value('<p>'+safe+'</p>')));
+    } else {
+      final article = await db.getArticle(id);
+      if (marker == null && article != null) return;
+      final markdown = blob.text.split('\n').map(escapeMarkdown).join('\n');
+      await db.into(db.articleContents).insertOnConflictUpdate(
+        ArticleContentsCompanion.insert(itemId:id,markdown:markdown,plainText:blob.text));
+    }
+    await db.customStatement('INSERT OR REPLACE INTO sync_materialized_content VALUES(?,?,?)',
+      [id,kind,hash]);
+  }
 
   Future<void> sourceChanged(String localId,Map<String,Object?> fields) async {
     if (suspended) return;
@@ -290,7 +421,16 @@ class PublicSyncDomain {
   Future<void> materialize(SyncEvent event) async {
     if (!permitted(event)) throw const FormatException('Ineligible remote event');
     if (event.entityType == 'feedItemState') {
+      await _materializeItem(event.entityId);
       await applyItemState(event.entityId);
+      return;
+    }
+    if (event.entityType == 'feedItem') {
+      await _materializeItem(event.entityId);
+      return;
+    }
+    if (event.entityType == 'feedItemSource' || event.entityType == 'content') {
+      await _materializeItem(event.entityId.substring(0,event.entityId.lastIndexOf(':')));
       return;
     }
     final fields = await journal.values('subscription',event.entityId);
@@ -331,6 +471,15 @@ class PublicSyncDomain {
     await db.customStatement('INSERT OR IGNORE INTO sync_source_links VALUES(?,?,1)',
       [event.entityId,localId]);
     await _reconcile(localId);
+    if (includesContent) {
+      final pending = await db.customSelect(
+        "SELECT DISTINCT entity_id FROM sync_field_versions WHERE entity_type='feedItemSource' AND entity_id LIKE ?",
+        variables:[Variable<String>('%:'+event.entityId)]).get();
+      for (final relation in pending) {
+        final key = relation.read<String>('entity_id');
+        await _materializeItem(key.substring(0,key.lastIndexOf(':')));
+      }
+    }
   }
 
   /// Independent additions of the same URL can have different instance IDs.
