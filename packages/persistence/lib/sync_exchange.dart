@@ -24,6 +24,7 @@ class SyncExchange {
     required this.permitted,
     required this.materialize,
     required this.active,
+    this.requiredDomain,
   });
   final SyncJournal journal;
   final SyncStorage storage;
@@ -32,6 +33,7 @@ class SyncExchange {
   final bool Function(SyncEvent) permitted;
   final Future<void> Function(SyncEvent) materialize;
   final bool Function() active;
+  final String? requiredDomain;
   bool _running = false;
 
   void _requireActive() {
@@ -53,7 +55,8 @@ class SyncExchange {
           decoded['workspaceId'] != workspace ||
           decoded['protocolVersion'] != 1 ||
           decoded['codecVersion'] != 1 ||
-          decoded['encryptionMode'] != 'none') {
+          decoded['encryptionMode'] != 'none' ||
+          (requiredDomain != null && decoded['domain'] != requiredDomain)) {
         throw const FormatException('Incompatible workspace');
       }
 

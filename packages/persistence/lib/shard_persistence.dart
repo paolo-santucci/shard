@@ -7,6 +7,8 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:shard_core/shard_core.dart' show FeedPage;
 
+import 'public_sync_domain.dart';
+
 part 'shard_persistence.g.dart';
 
 class Subscriptions extends Table {
@@ -120,6 +122,8 @@ class FolderSubscriptions extends Table {
 class ReaderDatabase extends _$ReaderDatabase {
   ReaderDatabase(super.executor);
 
+  PublicSyncDomain? publicSync;
+
   factory ReaderDatabase.open(File file) =>
       ReaderDatabase(NativeDatabase.createInBackground(file));
 
@@ -222,6 +226,7 @@ class ReaderDatabase extends _$ReaderDatabase {
         mode: InsertMode.insertOrIgnore,
       );
       await _indexEntry(item.id);
+      await publicSync?.applyItemState(item.id);
     }
   });
 
@@ -243,15 +248,17 @@ class ReaderDatabase extends _$ReaderDatabase {
 
   Stream<List<ItemState>> watchStates() => select(itemStates).watch();
 
-  Future<void> setRead(String id, bool value) async {
-    await (update(itemStates)..where((t) => t.itemId.equals(id)))
+  Future<void> setRead(String id, bool value) => transaction(() async {
+    final count = await (update(itemStates)..where((t) => t.itemId.equals(id)))
         .write(ItemStatesCompanion(isRead: Value(value)));
-  }
+    if (count > 0) await publicSync?.recordState(id,{'read':value});
+  });
 
-  Future<void> setSaved(String id, bool value) async {
-    await (update(itemStates)..where((t) => t.itemId.equals(id)))
+  Future<void> setSaved(String id, bool value) => transaction(() async {
+    final count = await (update(itemStates)..where((t) => t.itemId.equals(id)))
         .write(ItemStatesCompanion(saved: Value(value)));
-  }
+    if (count > 0) await publicSync?.recordState(id,{'saved':value});
+  });
 
   Future<void> markRefreshed(String id) async {
     await (update(subscriptions)..where((t) => t.id.equals(id))).write(
@@ -267,17 +274,19 @@ class ReaderDatabase extends _$ReaderDatabase {
 
   Future<List<Subscription>> getSubscriptions() => select(subscriptions).get();
 
-  Future<void> setSubscriptionEnabled(String id, bool enabled) async {
+  Future<void> setSubscriptionEnabled(String id, bool enabled) => transaction(() async {
     await (update(subscriptions)..where((t) => t.id.equals(id))).write(
       SubscriptionsCompanion(enabled: Value(enabled)),
     );
-  }
+    await publicSync?.sourceChanged(id,{'enabled':enabled});
+  });
 
   Future<void> renameSubscription(String id, String name) => transaction(() async {
     if (name.trim().isEmpty) throw const FormatException('Empty name');
     await (update(subscriptions)..where((t) => t.id.equals(id))).write(
       SubscriptionsCompanion(name: Value(name.trim())),
     );
+    await publicSync?.sourceChanged(id,{'name':name.trim()});
     final items = await (select(feedEntrySources)
       ..where((t) => t.subscriptionId.equals(id))).get();
     for (final item in items) {
@@ -285,14 +294,22 @@ class ReaderDatabase extends _$ReaderDatabase {
     }
   });
 
-  Future<void> markSubscriptionRead(String id) async {
+  Future<void> markSubscriptionRead(String id) => transaction(() async {
+    if (publicSync != null) {
+      final items = await (select(feedEntrySources)
+        ..where((t) => t.subscriptionId.equals(id))).get();
+      for (final item in items) {
+        await setRead(item.itemId,true);
+      }
+      return;
+    }
     await customUpdate(
       'UPDATE item_states SET is_read = 1 WHERE item_id IN '
       '(SELECT item_id FROM feed_entry_sources WHERE subscription_id = ?)',
       variables: [Variable<String>(id)],
       updates: {itemStates},
     );
-  }
+  });
 
   Stream<ArticleContent?> watchArticle(String id) =>
       (select(articleContents)..where((t) => t.itemId.equals(id))).watchSingleOrNull();
@@ -319,6 +336,8 @@ class ReaderDatabase extends _$ReaderDatabase {
       'item_id UNINDEXED, title, author, source, body, tokenize="unicode61")',
     );
   }
+
+  Future<void> reindexItem(String id) => _indexEntry(id);
 
   Future<void> _indexEntry(String id) async {
     final entry = await (select(feedEntries)..where((t) => t.id.equals(id))).getSingleOrNull();
@@ -369,6 +388,7 @@ class ReaderDatabase extends _$ReaderDatabase {
         await (update(itemStates)..where((t) => t.itemId.equals(id))).write(
           const ItemStatesCompanion(exported: Value(true)),
         );
+        await publicSync?.recordExport(id);
       });
 
   /// Local eviction only. A durable marker prevents ordinary refresh from
@@ -429,19 +449,21 @@ class ReaderDatabase extends _$ReaderDatabase {
         }
       });
 
-  Future<void> setRetentionOverride(String id, int? days) async {
+  Future<void> setRetentionOverride(String id, int? days) => transaction(() async {
     if (days != null && (days < 0 || days > 36500)) {
       throw const FormatException('Invalid retention');
     }
     await (update(subscriptions)..where((t) => t.id.equals(id))).write(
       SubscriptionsCompanion(retentionDays: Value(days)),
     );
-  }
+    await publicSync?.sourceChanged(id,{'retentionDays':days});
+  });
 
   /// Removing a subscription must not remove shared or saved content.
   /// The keep policy leaves orphaned entries visible in the unified feed.
-  Future<void> removeSubscription(String id, {required bool keepItems}) =>
+  Future<void> removeSubscription(String id, {required bool keepItems, bool emitSync = true}) =>
       transaction(() async {
+        if (emitSync) await publicSync?.sourceRemoved(id);
         final links = await (select(feedEntrySources)
           ..where((t) => t.subscriptionId.equals(id))).get();
         await (delete(folderSubscriptions)

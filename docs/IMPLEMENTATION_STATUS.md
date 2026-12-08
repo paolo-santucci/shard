@@ -59,3 +59,7 @@ Added Python 3 standard-library CLI for consistent SQLite ZIP backup, verified r
 ## Bounded foreground refresh and local storage controls
 
 Added a concurrent refresh scheduler (global, provider and RSS-host limits), explicit cancellation of in-flight jobs, progress counters, configurable minima/limits, and a guard against refreshing a subscription removed while its request was in flight. Storage controls expose cache size, configurable limit, clearing, retention and PRAGMA optimize. Quick text export respects templates, tags, preferences and collision policy. Ctrl+R triggers manual refresh. Cache initialization occurs at startup. CI pending; scroll anchoring, reconnect hints, full diagnostics and integrated domain sync remain open.
+
+## Public RSS synchronization domain
+
+Added an explicitly authorized test-workspace domain that records public RSS/Atom subscription create/patch/delete, read/saved state and logical export success in the same SQLite transaction as local changes. Remote instance IDs are distinct from local URL keys, tombstones are terminal, and same-URL instances reconcile fields by version. Received state may precede article acquisition; materialization occurs on later refresh. No text, media, folders, social/private source data, paths, arbitrary settings or credentials are transferred by this domain. Test-double coverage added; network enrollment UI and actual WebDAV contract validation still pending. This restricted domain is not the complete SYN-03 contract.

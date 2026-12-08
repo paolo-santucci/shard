@@ -68,6 +68,11 @@ class SyncJournal {
     );
   });
 
+  Future<(String,String)?> identity() async {
+    final row = await _identity();
+    return row == null ? null : (row.read<String>('workspace'),row.read<String>('writer'));
+  }
+
   Future<QueryRow?> _identity() =>
       db.customSelect('SELECT * FROM sync_identity WHERE singleton=1').getSingleOrNull();
 

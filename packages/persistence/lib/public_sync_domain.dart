@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:drift/drift.dart';
+import 'package:shard_core/shard_core.dart' show webUri;
+import 'package:shard_sync/shard_sync.dart';
+
+import 'shard_persistence.dart';
+import 'sync_journal.dart';
+
+/// Explicitly authorized non-sensitive public RSS/Atom test workspaces.
+/// No feed bodies, media, private/social sources, credentials, vault paths,
+/// or arbitrary settings are transmitted by this domain implementation.
+class PublicSyncDomain {
+  PublicSyncDomain._(this.db, this.journal, this.workspace, this.writer);
+
+  static const mode = 'public-rss-test-v1';
+  final ReaderDatabase db;
+  final SyncJournal journal;
+  final String workspace;
+  final String writer;
+  void Function()? onDirty;
+  bool suspended = false;
+
+  static final _id = RegExp(r'^[a-f0-9]{32}$');
+  static final _article = RegExp(r'^article:[a-f0-9]{64}$');
+
+  static String randomId() {
+    final random = Random.secure();
+    return List.generate(16, (_) => random.nextInt(256)
+      .toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  /// Conservative transport gate. The user must additionally attest that the
+  /// source URL, title and reading state are authorized and non-sensitive.
+  static bool publicUrl(String value) {
+    final uri = webUri(value);
+    return uri != null && !uri.hasQuery && !uri.hasFragment &&
+        uri.userInfo.isEmpty && value.length <= 2048;
+  }
+
+  static bool eligibleSource(Subscription source) =>
+      {'rss','atom'}.contains(source.sourceType) && publicUrl(source.url);
+
+  static Future<PublicSyncDomain?> resume(ReaderDatabase db) async {
+    if (await db.getSetting('sync_domain') != mode) return null;
+    final journal = SyncJournal(db);
+    final identity = await journal.identity();
+    if (identity == null) throw StateError('Missing sync identity');
+    final domain = PublicSyncDomain._(db, journal, identity.$1, identity.$2);
+    domain.suspended = await db.getSetting('sync_suspended') == 'true';
+    db.publicSync = domain;
+    return domain;
+  }
+
+  static Future<PublicSyncDomain> attach(ReaderDatabase db, String workspace, {
+    required bool joining,
+    required Set<String> approvedSourceIds,
+  }) async {
+    if (db.publicSync != null || await db.getSetting('sync_domain') != null) {
+      throw StateError('Installation already enrolled');
+    }
+    final journal = SyncJournal(db);
+    final domain = PublicSyncDomain._(db, journal, workspace, randomId());
+    await db.transaction(() async {
+      final sources = await db.getSubscriptions();
+      if (joining && (sources.isNotEmpty ||
+          await db.customSelect('SELECT 1 FROM feed_entries LIMIT 1').getSingleOrNull() != null ||
+          await db.customSelect('SELECT 1 FROM folders LIMIT 1').getSingleOrNull() != null)) {
+        throw StateError('Joining requires an empty installation');
+      }
+      if (!joining && approvedSourceIds.any((id) =>
+          !sources.any((s) => s.id == id && eligibleSource(s)))) {
+        throw StateError('Source eligibility was not established');
+      }
+      await journal.initialize();
+      if (await journal.identity() != null) throw StateError('Existing journal identity');
+      await journal.attach(workspace, domain.writer);
+      await db.customStatement('''
+        CREATE TABLE IF NOT EXISTS sync_source_links(
+          instance TEXT PRIMARY KEY, local_id TEXT NOT NULL, active INTEGER NOT NULL
+        )''');
+      await db.setSetting('sync_domain', mode);
+      for (final source in sources.where((s) => approvedSourceIds.contains(s.id))) {
+        await domain.authorizeSource(source.id);
+      }
+    });
+    db.publicSync = domain;
+    return domain;
+  }
+
+  Future<void> suspend() async {
+    suspended = true;
+    await db.setSetting('sync_suspended', 'true');
+  }
+
+  static bool _validField(String field, Object? value) => switch (field) {
+    'url' => value is String && publicUrl(value),
+    'name' => value is String && value.trim().isNotEmpty && value.length <= 1024,
+    'sourceType' => value is String && {'rss','atom'}.contains(value),
+    'enabled' => value is bool,
+    'retentionDays' => value == null || (value is int && value >= 0 && value <= 36500),
+    _ => false,
+  };
+
+  /// Strict allowlist checked both on received batches and before publication.
+  bool permitted(SyncEvent event) {
+    if (suspended) return false;
+    final payload = event.payload;
+    if (event.entityType == 'subscription' && _id.hasMatch(event.entityId)) {
+      if (event.operation == 'delete') return payload.isEmpty;
+      if (event.operation == 'create') {
+        return payload.keys.toSet().containsAll(
+          {'url','name','sourceType','enabled','retentionDays'}) &&
+          payload.length == 5 && payload.entries.every((e) => _validField(e.key,e.value));
+      }
+      if (event.operation == 'patch') {
+        return payload.isNotEmpty && payload.entries.every((e) =>
+          {'name','enabled','retentionDays'}.contains(e.key) && _validField(e.key,e.value));
+      }
+    }
+    if (event.entityType == 'feedItemState' && _article.hasMatch(event.entityId)) {
+      if (event.operation == 'patch') {
+        return payload.isNotEmpty && payload.entries.every((e) =>
+          {'read','saved'}.contains(e.key) && e.value is bool);
+      }
+      if (event.operation == 'exportSucceeded') {
+        final id = payload['exportId'];
+        return payload.length == 1 && id is String && _id.hasMatch(id);
+      }
+    }
+    return false;
+  }
+
+  Future<List<String>> _instances(String localId) async {
+    final rows = await db.customSelect(
+      'SELECT instance FROM sync_source_links WHERE local_id=? AND active=1 ORDER BY instance',
+      variables: [Variable<String>(localId)],
+    ).get();
+    return rows.map((r) => r.read<String>('instance')).toList();
+  }
+
+  Future<bool> isSourceAuthorized(String localId) async =>
+      !suspended && (await _instances(localId)).isNotEmpty;
+
+  Future<bool> _itemEligible(String itemId) async {
+    if (suspended || !_article.hasMatch(itemId)) return false;
+    final sources = await (db.select(db.feedEntrySources)
+      ..where((t) => t.itemId.equals(itemId))).get();
+    if (sources.isEmpty) return false;
+    for (final source in sources) {
+      if (!await isSourceAuthorized(source.subscriptionId)) return false;
+    }
+    return true;
+  }
+
+  Future<void> _append(String type,String id,String op,Map<String,Object?> payload) async {
+    if (suspended) return;
+    // Journal's transaction nests inside the original ReaderDatabase mutation.
+    await journal.append(
+      entityType:type,entityId:id,operation:op,payload:payload,
+      permitted:true,materialize:(event) async {
+        if (!permitted(event)) throw const FormatException('Ineligible event');
+      },
+    );
+    onDirty?.call();
+  }
+
+  Future<void> authorizeSource(String localId) => db.transaction(() async {
+    if (suspended) throw StateError('Workspace suspended');
+    final source = await (db.select(db.subscriptions)
+      ..where((t) => t.id.equals(localId))).getSingleOrNull();
+    if (source == null || !eligibleSource(source)) throw StateError('Ineligible source');
+    if ((await _instances(localId)).isNotEmpty) return;
+    // A new remote subscription instance ID is never reused after deletion.
+    final instance = randomId();
+    await db.customStatement('INSERT INTO sync_source_links VALUES(?,?,1)',[instance,localId]);
+    await _append('subscription',instance,'create',{
+      'url':source.url,'sourceType':source.sourceType,'name':source.name,
+      'enabled':source.enabled,'retentionDays':source.retentionDays,
+    });
+    final items = await (db.select(db.feedEntrySources)
+      ..where((t) => t.subscriptionId.equals(localId))).get();
+    for (final link in items) {
+      if (!await _itemEligible(link.itemId)) continue;
+      final state = await (db.select(db.itemStates)
+        ..where((t) => t.itemId.equals(link.itemId))).getSingleOrNull();
+      if (state == null) continue;
+      final payload = <String,Object?>{
+        if (state.isRead) 'read':true,
+        if (state.saved) 'saved':true,
+      };
+      if (payload.isNotEmpty) await recordState(link.itemId,payload);
+      if (state.exported) await recordExport(link.itemId);
+    }
+  });
+
+  Future<void> sourceChanged(String localId,Map<String,Object?> fields) async {
+    if (suspended) return;
+    final instances = await _instances(localId);
+    if (instances.isNotEmpty) await _append('subscription',instances.first,'patch',fields);
+  }
+
+  Future<void> sourceRemoved(String localId) async {
+    if (suspended) return;
+    for (final instance in await _instances(localId)) {
+      await _append('subscription',instance,'delete',{});
+      await db.customStatement('UPDATE sync_source_links SET active=0 WHERE instance=?',[instance]);
+    }
+  }
+
+  Future<void> recordState(String id,Map<String,Object?> fields) async {
+    if (await _itemEligible(id)) await _append('feedItemState',id,'patch',fields);
+  }
+
+  Future<void> recordExport(String id) async {
+    if (await _itemEligible(id)) {
+      await _append('feedItemState',id,'exportSucceeded',{'exportId':randomId()});
+    }
+  }
+
+  /// State may precede the local feed item. Retain the projection in the
+  /// journal, then materialize when the item is independently acquired.
+  Future<void> applyItemState(String id) async {
+    if (!await _itemEligible(id)) return;
+    final fields = await journal.values('feedItemState',id);
+    if (fields == null || fields.isEmpty) return;
+    await (db.update(db.itemStates)..where((t) => t.itemId.equals(id))).write(
+      ItemStatesCompanion(
+        isRead: fields['read'] is bool ? Value(fields['read'] as bool) : const Value.absent(),
+        saved: fields['saved'] is bool ? Value(fields['saved'] as bool) : const Value.absent(),
+        exported: fields.keys.any((key) => key.startsWith('export:')) ?
+          const Value(true) : const Value.absent(),
+      ),
+    );
+  }
+
+  Future<void> materialize(SyncEvent event) async {
+    if (!permitted(event)) throw const FormatException('Ineligible remote event');
+    if (event.entityType == 'feedItemState') {
+      await applyItemState(event.entityId);
+      return;
+    }
+    final fields = await journal.values('subscription',event.entityId);
+    final existing = await db.customSelect(
+      'SELECT local_id FROM sync_source_links WHERE instance=?',
+      variables:[Variable<String>(event.entityId)],
+    ).getSingleOrNull();
+    if (fields == null) {
+      if (existing != null) {
+        final localId = existing.read<String>('local_id');
+        await db.customStatement('UPDATE sync_source_links SET active=0 WHERE instance=?',
+          [event.entityId]);
+        if ((await _instances(localId)).isEmpty) {
+          await db.removeSubscription(localId,keepItems:true,emitSync:false);
+        } else {
+          await _reconcile(localId);
+        }
+      }
+      return;
+    }
+    final url = fields['url'];
+    final name = fields['name'];
+    final type = fields['sourceType'];
+    if (url is! String || name is! String || type is! String) return;
+    if (!publicUrl(url) || !{'rss','atom'}.contains(type)) {
+      throw const FormatException('Invalid source projection');
+    }
+    final row = await (db.select(db.subscriptions)
+      ..where((t) => t.url.equals(url))).getSingleOrNull();
+    final localId = existing?.read<String>('local_id') ?? row?.id ?? url;
+    if (row == null) {
+      await db.into(db.subscriptions).insert(SubscriptionsCompanion.insert(
+        id:localId,url:url,name:name,sourceType:type,
+      ));
+    } else if (row.id != localId || !eligibleSource(row)) {
+      throw StateError('Conflicting or ineligible local source');
+    }
+    await db.customStatement('INSERT OR IGNORE INTO sync_source_links VALUES(?,?,1)',
+      [event.entityId,localId]);
+    await _reconcile(localId);
+  }
+
+  /// Independent additions of the same URL can have different instance IDs.
+  /// Alias instances share a local source and merge properties by version.
+  /// Tombstoned instances never become active again.
+  Future<void> _reconcile(String localId) async {
+    final rows = await db.customSelect('''
+      SELECT v.field,v.json FROM sync_field_versions v
+      JOIN sync_source_links l ON l.instance=v.entity_id
+      WHERE v.entity_type='subscription' AND l.local_id=? AND l.active=1
+      ORDER BY v.clock DESC,v.writer DESC,v.sequence DESC
+      ''',variables:[Variable<String>(localId)]).get();
+    final fields = <String,Object?>{};
+    for (final row in rows) {
+      fields.putIfAbsent(row.read<String>('field'),() => jsonDecode(row.read<String>('json')));
+    }
+    await (db.update(db.subscriptions)..where((t) => t.id.equals(localId))).write(
+      SubscriptionsCompanion(
+        name:fields['name'] is String ? Value(fields['name'] as String) : const Value.absent(),
+        enabled:fields['enabled'] is bool ? Value(fields['enabled'] as bool) : const Value.absent(),
+        retentionDays:fields.containsKey('retentionDays') ?
+          Value(fields['retentionDays'] as int?) : const Value.absent(),
+      ),
+    );
+    final items = await (db.select(db.feedEntrySources)
+      ..where((t) => t.subscriptionId.equals(localId))).get();
+    for (final item in items) {
+      await db.reindexItem(item.itemId);
+      await applyItemState(item.itemId);
+    }
+  }
+}
