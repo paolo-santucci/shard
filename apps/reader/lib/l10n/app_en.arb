@@ -157,5 +157,10 @@
   "showShorts": "Show confirmed Shorts",
   "confirmedShort": "Confirmed Short",
   "unknownVideoKind": "Video classification unknown (may include Shorts)",
-  "loadMore": "Load 100 more items"
+  "loadMore": "Load 100 more items",
+  "portableTemplateHelp": "Portable shared templates allow only frontmatter, title, content, notes, blank lines, horizontal rules and predefined English/Italian article, description, transcript and notes headings. Free text, links and local paths stay local. Select publication explicitly for each template.",
+  "publishTemplate": "Publish this exact portable template to WebDAV",
+  "followSharedTemplate": "Follow the shared template on this device",
+  "syncTemplateScope": "V4 supports explicitly published portable templates, without free text, URLs or local paths. Existing local customizations are preserved.",
+  "syncTemplateConsent": "I also authorize receiving portable templates in new V4 workspaces. Publishing each template requires a separate selection."
 }

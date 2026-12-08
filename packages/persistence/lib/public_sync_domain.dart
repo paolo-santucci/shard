@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
 import 'package:shard_core/shard_core.dart' show webUri;
+import 'package:shard_core/portable_template.dart';
 import 'package:shard_content_processing/shard_content_processing.dart' show formatFeedContent, escapeMarkdown;
 import 'package:shard_sync/shard_sync.dart';
 
@@ -19,11 +20,14 @@ class PublicSyncDomain {
 
   static const legacyMode = 'public-rss-test-v1';
   static const contentMode = 'public-rss-content-test-v2';
-  static const mode = 'public-rss-organization-test-v3';
+  static const organizationMode = 'public-rss-organization-test-v3';
+  static const mode = 'public-rss-portable-templates-test-v4';
   final String protocolMode;
-  bool get includesContent => protocolMode == mode || protocolMode == contentMode;
-  bool get includesOrganization => protocolMode == mode;
-  static bool supportsMode(Object? value) => value == mode || value == contentMode || value == legacyMode;
+  bool get includesContent => protocolMode == mode || protocolMode == organizationMode || protocolMode == contentMode;
+  bool get includesOrganization => protocolMode == mode || protocolMode == organizationMode;
+  bool get includesTemplates => protocolMode == mode;
+  static bool supportsMode(Object? value) => value == mode || value == organizationMode || value == contentMode || value == legacyMode;
+  static const templateSources = {'rss','youtube','instagram'};
   final ReaderDatabase db;
   final SyncJournal journal;
   final String workspace;
@@ -220,6 +224,10 @@ class PublicSyncDomain {
       if (event.entityType == 'setting' && event.operation == 'patch') {
         return payload.length == 1 && _validSetting(event.entityId,payload['value']);
       }
+    }
+    if(includesTemplates && event.entityType=='template' && event.operation=='patch') {
+      return templateSources.contains(event.entityId) && payload.length==1 &&
+          isPortableTemplate(payload['text']);
     }
     return false;
   }
@@ -494,6 +502,42 @@ class PublicSyncDomain {
     }
   }
 
+  /// Publication is a separate explicit action, never a side effect of editing
+  /// a local template. Shared projections and local overrides are independent.
+  Future<void> publishTemplate(String source,String text) => db.transaction(() async {
+    if(!includesTemplates || suspended || !templateSources.contains(source) ||
+        !isPortableTemplate(text)) {
+      throw const FormatException('Template is not eligible for shared publication');
+    }
+    if((await journal.values('template',source))?['text']!=text) {
+      await _append('template',source,'patch',{'text':text});
+    }
+    await db.setSetting('shared_template:'+source,text,emitSync:false);
+    await db.setSetting('template_override:'+source,'false',emitSync:false);
+  });
+
+  /// A pre-existing local template is preserved when the first remote version
+  /// arrives. Fresh installations without an override follow shared updates.
+  Future<void> _materializeTemplate(String source) async {
+    final text=(await journal.values('template',source))?['text'];
+    if(!isPortableTemplate(text)) return;
+    if(await db.getSetting('shared_template:'+source)==null &&
+        await db.getSetting('template_override:'+source)==null &&
+        await db.getSetting('template:'+source)!=null) {
+      await db.setSetting('template_override:'+source,'true',emitSync:false);
+    }
+    await db.setSetting('shared_template:'+source,text as String,emitSync:false);
+  }
+
+  static Future<String?> effectiveTemplate(ReaderDatabase db,String source) async {
+    if(!templateSources.contains(source)) throw ArgumentError.value(source);
+    final local=await db.getSetting('template:'+source);
+    final shared=await db.getSetting('shared_template:'+source);
+    final override=await db.getSetting('template_override:'+source);
+    if(override!='true' && isPortableTemplate(shared)) return shared;
+    return local;
+  }
+
   Future<void> recordSetting(String key,String raw) async {
     if (!includesOrganization || suspended) return;
     final value = int.tryParse(raw);
@@ -599,6 +643,10 @@ class PublicSyncDomain {
 
   Future<void> materialize(SyncEvent event) async {
     if (!permitted(event)) throw const FormatException('Ineligible remote event');
+    if(event.entityType=='template') {
+      await _materializeTemplate(event.entityId);
+      return;
+    }
     if (event.entityType == 'folder') {
       await _materializeFolder(event.entityId);
       return;

@@ -113,6 +113,17 @@ def snapshot(db, output):
             with contextlib.closing(sqlite3.connect(copied)) as dest:
                 src.backup(dest)
                 dest.execute("PRAGMA trusted_schema=OFF")
+                # Preserve the effective portable template in a disconnected
+                # restored installation. The shared cache is not an enrollment.
+                for source in ("rss", "youtube", "instagram"):
+                    shared = dest.execute("SELECT value FROM local_settings WHERE key=?",
+                                          ("shared_template:" + source,)).fetchone()
+                    override = dest.execute("SELECT value FROM local_settings WHERE key=?",
+                                            ("template_override:" + source,)).fetchone()
+                    if shared is not None and (override is None or override[0] != "true"):
+                        dest.execute("INSERT INTO local_settings(key,value) VALUES(?,?) "
+                                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                     ("template:" + source, shared[0]))
                 # Only application settings known to contain no credentials.
                 placeholders = ",".join("?" for _ in SETTINGS)
                 dest.execute(

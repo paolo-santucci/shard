@@ -116,3 +116,7 @@ YT-02: explicit matching HTTPS Shorts permalinks in public Atom entries establis
 ## Bounded reader data projection
 
 The initial UI query now selects 100 matching rows plus a sentinel, applying source/folder/read/saved/Shorts/FTS filters inside SQLite and joining only relevant user state. The selected detail and its memberships use independent streams, so read-filter transitions do not close an open article. Explicit load-more expands the reactive window by 100. The database API additionally supports chronological keyset cursors. This removes initial all-item/all-membership/all-state materialization; expanding windows and refresh-induced tail displacement remain limitations, and UI frame timing has not been measured. Added filter/paging fixtures and a 100k reader-window benchmark. CI pending.
+
+## Portable template sharing V4
+
+New V4 workspaces can explicitly publish structural export templates (three source types). A strict allowlist excludes arbitrary text, paths, URLs, embeds and scripts; local custom templates remain independent. Remote LWW updates populate a shared cache, without replacing an existing local override. A per-template selection follows/publishes the shared version. Restored backups preserve effective local templates while disconnected. V1–V3 consent remains unchanged. Tests cover publication, convergence, local override and legacy denial. CI pending.

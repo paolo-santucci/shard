@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shard_core/refresh_scheduler.dart';
+import 'package:shard_core/portable_template.dart';
 import 'package:shard_core/shard_core.dart' show webUri, SourceFailure, FailureType, instagramProfile, FeedPage, SourceType;
 import 'package:shard_persistence/shard_persistence.dart';
 import 'package:shard_content_processing/shard_content_processing.dart' show extractArticle, formatFeedContent;
@@ -703,43 +704,86 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _templates() async {
-    final labels = AppLocalizations.of(context)!;
-    final db = ref.read(databaseProvider);
-    final templates = <ExportSource, String>{};
-    for (final source in ExportSource.values) {
-      templates[source] = await db.getSetting('template:' + source.name) ?? defaultTemplate;
+    final labels=AppLocalizations.of(context)!;
+    final db=ref.read(databaseProvider);
+    final domain=_sync.domain;
+    final canPublish=domain?.includesTemplates==true && domain?.suspended==false;
+    final templates=<ExportSource,String>{};
+    final originals=<ExportSource,String>{};
+    final shared=<ExportSource,String>{};
+    final publish=<ExportSource>{};
+    final follow=<ExportSource>{};
+    for(final source in ExportSource.values) {
+      final current=await PublicSyncDomain.effectiveTemplate(db,source.name)??defaultTemplate;
+      templates[source]=current;
+      originals[source]=current;
+      final remote=await db.getSetting('shared_template:'+source.name);
+      if(isPortableTemplate(remote)) shared[source]=remote!;
     }
-    if (!mounted) return;
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(labels.templates),
-        content: SizedBox(width: 600, child: SingleChildScrollView(child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+    if(!mounted) return;
+    final accepted=await showDialog<bool>(
+      context:context,
+      builder:(context)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
+        title:Text(labels.templates),
+        content:SizedBox(width:600,child:SingleChildScrollView(child:Column(
+          mainAxisSize:MainAxisSize.min,children:[
             Text(labels.templateHelp),
-            for (final source in ExportSource.values)
-              TextFormField(initialValue: templates[source], minLines: 5, maxLines: 12,
-                decoration: InputDecoration(labelText: source.name),
-                onChanged: (v) => templates[source] = v),
+            if(canPublish) Text(labels.portableTemplateHelp),
+            for(final source in ExportSource.values) ...[
+              TextFormField(key:ValueKey(source),initialValue:templates[source],
+                enabled:!follow.contains(source),minLines:5,maxLines:12,
+                decoration:InputDecoration(labelText:source.name),
+                onChanged:(v)=>update(()=>templates[source]=v)),
+              if(shared.containsKey(source)) CheckboxListTile(
+                value:follow.contains(source),
+                title:Text(labels.followSharedTemplate),
+                subtitle:SelectableText(shared[source]!),
+                onChanged:(v)=>update((){
+                  if(v==true) { follow.add(source);publish.remove(source); }
+                  else { follow.remove(source); }
+                }),
+              ),
+              if(canPublish) CheckboxListTile(
+                value:publish.contains(source),
+                title:Text(labels.publishTemplate),
+                onChanged:follow.contains(source)?null:(v)=>update((){
+                  if(v==true) publish.add(source); else publish.remove(source);
+                }),
+              ),
+            ],
           ],
         ))),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.confirm)),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(context,false),child:Text(labels.cancel)),
+          FilledButton(onPressed:()=>Navigator.pop(context,true),child:Text(labels.confirm)),
         ],
-      ),
+      )),
     );
-    if (accepted != true || !mounted) return;
+    if(accepted!=true || !mounted) return;
     try {
-      for (final template in templates.values) {
-        validateTemplate(template);
+      for(final entry in templates.entries) {
+        if(follow.contains(entry.key)) continue;
+        validateTemplate(entry.value);
+        if(publish.contains(entry.key) && !isPortableTemplate(entry.value)) {
+          throw const FormatException('Not a portable template');
+        }
       }
-      for (final entry in templates.entries) {
-        await db.setSetting('template:' + entry.key.name, entry.value);
-      }
+      await db.transaction(() async {
+        for(final entry in templates.entries) {
+          final source=entry.key;
+          if(follow.contains(source)) {
+            await db.setSetting('template_override:'+source.name,'false',emitSync:false);
+          } else if(publish.contains(source)) {
+            await domain!.publishTemplate(source.name,entry.value);
+          } else if(entry.value!=originals[source]) {
+            await db.setSetting('template:'+source.name,entry.value);
+            await db.setSetting('template_override:'+source.name,'true',emitSync:false);
+          }
+        }
+      });
+      if(publish.isNotEmpty) _sync.schedule();
     } catch (_) {
-      if (mounted) _message(labels.invalidTemplate);
+      if(mounted) _message(labels.invalidTemplate);
     }
   }
 
@@ -776,6 +820,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               Text(_syncLabel(labels)),
               Text(_sync.domain?.protocolMode == PublicSyncDomain.legacyMode ? labels.syncLegacyScope :
                 _sync.domain?.protocolMode == PublicSyncDomain.contentMode ? labels.syncScope : labels.syncOrganizationScope),
+              if(_sync.domain==null || _sync.domain?.includesTemplates==true)
+                Text(labels.syncTemplateScope),
               Text(labels.syncPlaintextWarning),
               if (!existing) SwitchListTile(
                 title: Text(create ? labels.syncCreate : labels.syncJoin),
@@ -800,7 +846,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     }),
                   ),
               CheckboxListTile(
-                title: Text(labels.syncConsent + '\n' + labels.syncOrganizationConsent),
+                title: Text(labels.syncConsent + '\n' + labels.syncOrganizationConsent + '\n' + labels.syncTemplateConsent),
                 value: consent,
                 onChanged: (v) => update(() => consent = v ?? false),
               ),
@@ -1201,7 +1247,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final folderIds = folderMemberships.where((m) => sources.contains(m.subscriptionId))
           .map((m) => m.folderId).toSet();
       var tags = folders.where((f) => folderIds.contains(f.id)).map((f) => f.name).join(', ');
-      final template = await db.getSetting('template:' + source.name) ?? defaultTemplate;
+      final template = await PublicSyncDomain.effectiveTemplate(db,source.name) ?? defaultTemplate;
       var includeNotes = (await db.getSetting('notes:' + source.name)) == 'true';
       var includeImages = false;
       final attachmentFolder = await db.getSetting('attachment_folder') ?? 'Attachments';

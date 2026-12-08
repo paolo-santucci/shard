@@ -123,4 +123,48 @@ void main() {
     await db.setSetting('retention_days','100');
     expect(await domain.journal.stage(),isNull);
   });
+
+  test('V4 portable templates converge without publishing local overrides', () async {
+    final a=ReaderDatabase(NativeDatabase.memory());
+    final b=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(a.close);
+    addTearDown(b.close);
+    const first='{{frontmatter}}\n# {{title}}\n{{content}}\n{{notes}}';
+    const second='{{frontmatter}}\n## Articolo\n{{content}}\n{{notes}}';
+    const custom='{{frontmatter}}\n{{content}}\nlocal private text';
+    final da=await PublicSyncDomain.attach(a,'fixture',joining:false,approvedSourceIds:{});
+    final db=await PublicSyncDomain.attach(b,'fixture',joining:true,approvedSourceIds:{});
+    final storage=MemoryStorage();
+    SyncExchange exchange(PublicSyncDomain d)=>SyncExchange(
+      journal:d.journal,storage:storage,workspace:d.workspace,writer:d.writer,
+      permitted:d.permitted,materialize:d.materialize,active:()=>true);
+    await a.setSetting('template:rss',custom);
+    expect(await da.journal.stage(),isNull);
+    await expectLater(da.publishTemplate('rss',custom),throwsFormatException);
+    await da.publishTemplate('rss',first);
+    await exchange(da).run();
+    await exchange(db).run();
+    expect(await PublicSyncDomain.effectiveTemplate(b,'rss'),first);
+    await b.setSetting('template:rss',custom);
+    await b.setSetting('template_override:rss','true');
+    await da.publishTemplate('rss',second);
+    await exchange(da).run();
+    await exchange(db).run();
+    expect(await b.getSetting('shared_template:rss'),second);
+    expect(await PublicSyncDomain.effectiveTemplate(b,'rss'),custom);
+    expect(await db.journal.stage(),isNull);
+    await b.setSetting('template_override:rss','false');
+    expect(await PublicSyncDomain.effectiveTemplate(b,'rss'),second);
+  });
+
+  test('V3 workspaces cannot publish templates', () async {
+    final db=ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final domain=await PublicSyncDomain.attach(db,'fixture',joining:false,
+      approvedSourceIds:{},protocolMode:PublicSyncDomain.organizationMode);
+    expect(domain.includesOrganization,isTrue);
+    expect(domain.includesTemplates,isFalse);
+    await expectLater(domain.publishTemplate('rss','{{frontmatter}}\n{{content}}'),throwsFormatException);
+    expect(await domain.journal.stage(),isNull);
+  });
 }
