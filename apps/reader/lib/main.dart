@@ -31,6 +31,7 @@ import 'view_preferences.dart';
 import 'connectivity_hints.dart';
 import 'social_preview.dart';
 import 'article_search.dart';
+import 'export_history_dialog.dart';
 import 'package:shard_persistence/public_sync_domain.dart';
 
 final connectivityHintsProvider = Provider<Stream<ConnectivityHint>>((ref) => const Stream.empty());
@@ -1458,100 +1459,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final history = await db.latestLocalExport(entry.id);
       if (!mounted) return;
       if (history != null) {
-        final inspection = await exporter.inspectRecordedNote(
-          history.relativePath, history.contentHash,
+        final decision = await showExportHistoryDialog(
+          context, exporter, history.relativePath, history.contentHash,
         );
-        if (!mounted) return;
-        final explanation = switch (inspection.status) {
-          RecordedNoteStatus.unchanged => labels.exportHistoryUnchanged,
-          RecordedNoteStatus.changed => labels.exportHistoryChanged,
-          RecordedNoteStatus.unavailable => labels.exportHistoryUnavailable,
-        };
-        final choice = await showDialog<String>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text(labels.exportHistoryTitle),
-            content: Text('$explanation\n\n${history.relativePath}'),
-            actions: [
-              if (inspection.verifiedPath != null)
-                TextButton(
-                  onPressed: () => Navigator.pop(context, 'open'),
-                  child: Text(labels.openExisting),
-                )
-              else
-                TextButton(
-                  onPressed: () => Navigator.pop(context, 'search'),
-                  child: Text(labels.exportHistorySearch),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, 'copy'),
-                child: Text(labels.createCopy),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, 'continue'),
-                child: Text(labels.exportCurrentFilename),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(labels.cancel),
-              ),
-            ],
-          ),
-        );
-        if (choice == null || !mounted) return;
-        if (choice == 'open') {
-          // Recheck before launch: a note can change while the dialog is open.
-          final current = await exporter.inspectRecordedNote(
-            history.relativePath, history.contentHash,
-          );
-          if (!mounted) return;
-          final path = current.verifiedPath;
-          if (path == null) {
-            _message(labels.exportHistoryUnavailable);
-            return;
-          }
-          await _openNote(path);
+        if (!mounted || decision.action == ExportHistoryAction.cancel) return;
+        if (decision.action == ExportHistoryAction.unavailable) {
+          _message(labels.exportHistoryUnavailable);
           return;
         }
-        if (choice == 'search') {
-          // The search is explicit and read-only; a match is not proof of a move.
-          final match = await exporter.findRelocatedNote(history.contentHash);
-          if (!mounted) return;
-          final candidate = match.verifiedPath;
-          if (candidate == null) {
-            _message(labels.exportHistorySearchUnresolved);
-            return;
-          }
-          final confirmed = await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text(labels.exportHistoryMatchTitle),
-              content: Text('${labels.exportHistoryMatchExplanation}\n\n$candidate'),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: Text(labels.cancel),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: Text(labels.openExisting),
-                ),
-              ],
-            ),
-          );
-          if (confirmed != true || !mounted) return;
-          final path = await exporter.recheckRelocatedNote(
-            history.contentHash, candidate,
-          );
-          if (!mounted) return;
-          if (path == null) {
-            _message(labels.exportHistorySearchUnresolved);
-            return;
-          }
-          await _openNote(path);
+        if (decision.action == ExportHistoryAction.open) {
+          await _openNote(decision.path!);
           return;
         }
-        if (choice == 'copy') initialPolicy = ExistingNotePolicy.copy;
+        if (decision.action == ExportHistoryAction.copy) {
+          initialPolicy = ExistingNotePolicy.copy;
+        }
       }
       ExportResult result;
       try {

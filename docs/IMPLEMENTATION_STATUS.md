@@ -202,3 +202,7 @@ M6-02 / EXP-06: the vault adapter now supports an explicit, read-only search for
 ## Explicit matching-note discovery in export UI
 
 M6-02 / EXP-06: offer a bounded read-only search from unresolved/edited export history, show the unique exact-match path, require explicit opening confirmation, and repeat the search to reject changed or substituted candidates. Added EN/IT labels and a regression fixture for ambiguity, renaming and edits after discovery. No automatic scanning, file publication, history mutation or overwrite. The prior Fedora run 48255509831 passed, including relocation fixtures and the three export goldens. New CI pending; graphical validation, destination identity and older history enumeration remain open.
+
+## Recoverable matching-note search and widget coverage
+
+M6-02 / EXP-06: the history dialog now retains explicit copy, current-filename export and cancellation after a bounded matching-note search fails. The extracted dialog preserves explicit confirmation and the adapter's selected-path recheck; four widget regression fixtures cover explicit search, recheck failure, unresolved copy and cancellation. The current-filename action still uses the original collision confirmation. Existing EN/IT strings are reused. The concurrent matching-note discovery implementation remains intact at reconciled HEAD d145f8a; its Fedora run 48273514687 was in progress. New CI pending; no local runtime or graphical acceptance claimed.

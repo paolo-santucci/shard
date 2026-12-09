@@ -97,3 +97,16 @@ M6-02 / EXP-06: offer an explicit bounded matching-note search when local export
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points. ARB files parsed and exact edit anchors checked during authoring; Dart/Flutter analysis, tests and graphical interaction were not executed locally. New Fedora CI required. Next: verify Fedora CI; continue local destination identity and history acceptance without widening synchronization.
+
+## Checkpoint: recover from unresolved matching-note search (2026-12-09)
+
+Reconciled HEAD: d145f8ab81d8f4ccc88dcae30304b6ae430bcf31. Its Fedora run 48273514687 was in progress at inspection; preceding HEAD 3f06cc2d96c8b71190c07d9aec197784e281c968 passed run 48255509831, including all three goldens and relocation fixtures. The earlier independently prepared commit was not published because the branch advanced concurrently.
+
+M6-02 / EXP-06: retain explicit copy, current-filename export and cancellation after an unresolved bounded search instead of terminating the export. Isolate the history dialog so widget regressions can exercise the existing search and exact-match recheck with a fake adapter; preserve the new adapter recheck and existing collision confirmation. Four widget fixtures cover explicit search and confirmation, rejected changed/ambiguous matches, unresolved copy and cancellation without scanning. No automatic scan, write or history mutation. The same-path check also applies to the original recorded note. Existing EN/IT labels reused. Local Dart/Flutter checks and desktop acceptance not performed; new CI required.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | N/D (running) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points; last confirmed CI validation 3/3 on 3f06cc2d. Whole-task acceptance audit still outstanding. Next: verify Fedora CI; continue local destination identity and older history enumeration.

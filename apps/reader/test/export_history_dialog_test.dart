@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shard_content_export/shard_content_export.dart';
+import 'package:shard_reader/export_history_dialog.dart';
+import 'package:shard_reader/l10n/generated/app_localizations.dart';
+
+const missing = RecordedNoteInspection(RecordedNoteStatus.unavailable);
+const moved = RecordedNoteInspection(
+  RecordedNoteStatus.unchanged,
+  verifiedPath: '/vault/Archive/Moved.md',
+);
+
+class TestExporter extends VaultExporter {
+  TestExporter(this.results) : super(Directory('/unused'));
+  final List<RecordedNoteInspection> results;
+  int scans = 0;
+
+  @override
+  Future<RecordedNoteInspection> inspectRecordedNote(
+    String relativePath, String expectedHash,
+  ) async => missing;
+
+  @override
+  Future<RecordedNoteInspection> findRelocatedNote(
+    String expectedHash, {
+    int maxEntries = 2000,
+    int maxTotalBytes = 64 * 1024 * 1024,
+  }) async => results[scans++];
+}
+
+void main() {
+  Future<void> start(
+    WidgetTester tester,
+    TestExporter exporter,
+    ValueChanged<ExportHistoryDecision> onDecision,
+  ) async {
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: Builder(builder: (context) => TextButton(
+          onPressed: () async {
+            onDecision(await showExportHistoryDialog(
+              context, exporter, 'Original.md', 'hash',
+            ));
+          },
+          child: const Text('Start'),
+        )),
+      ),
+    ));
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('relocation is explicit and rechecked before open', (tester) async {
+    final exporter = TestExporter([moved, moved]);
+    ExportHistoryDecision? decision;
+    await start(tester, exporter, (value) => decision = value);
+    expect(exporter.scans, 0);
+    expect(find.text("Open existing"), findsNothing);
+    await tester.tap(find.text("Search for matching note"));
+    await tester.pumpAndSettle();
+    expect(exporter.scans, 1);
+    expect(find.textContaining('/vault/Archive/Moved.md'), findsOneWidget);
+    expect(decision, isNull);
+    await tester.tap(find.text("Open existing"));
+    await tester.pumpAndSettle();
+    expect(exporter.scans, 2);
+    expect(decision, (action: ExportHistoryAction.open, path: moved.verifiedPath));
+  });
+
+  testWidgets('changed or ambiguous relocation cannot be opened', (tester) async {
+    final exporter = TestExporter([moved, missing]);
+    ExportHistoryDecision? decision;
+    await start(tester, exporter, (value) => decision = value);
+    await tester.tap(find.text("Search for matching note"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Open existing"));
+    await tester.pumpAndSettle();
+    expect(decision?.action, ExportHistoryAction.unavailable);
+    expect(decision?.path, isNull);
+  });
+
+  testWidgets('unresolved relocation leaves explicit copy available', (tester) async {
+    final exporter = TestExporter([missing]);
+    ExportHistoryDecision? decision;
+    await start(tester, exporter, (value) => decision = value);
+    await tester.tap(find.text("Search for matching note"));
+    await tester.pumpAndSettle();
+    expect(find.text("Open existing"), findsNothing);
+    expect(find.textContaining("No unique matching note could be verified within the search limits."), findsOneWidget);
+    await tester.tap(find.text("Create copy"));
+    await tester.pumpAndSettle();
+    expect(decision?.action, ExportHistoryAction.copy);
+    expect(exporter.scans, 1);
+  });
+
+  testWidgets('cancel never triggers a relocation scan', (tester) async {
+    final exporter = TestExporter([]);
+    ExportHistoryDecision? decision;
+    await start(tester, exporter, (value) => decision = value);
+    await tester.tap(find.text("Cancel"));
+    await tester.pumpAndSettle();
+    expect(decision?.action, ExportHistoryAction.cancel);
+    expect(exporter.scans, 0);
+  });
+}
