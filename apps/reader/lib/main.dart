@@ -1477,6 +1477,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 TextButton(
                   onPressed: () => Navigator.pop(context, 'open'),
                   child: Text(labels.openExisting),
+                )
+              else
+                TextButton(
+                  onPressed: () => Navigator.pop(context, 'search'),
+                  child: Text(labels.exportHistorySearch),
                 ),
               TextButton(
                 onPressed: () => Navigator.pop(context, 'copy'),
@@ -1503,6 +1508,44 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           final path = current.verifiedPath;
           if (path == null) {
             _message(labels.exportHistoryUnavailable);
+            return;
+          }
+          await _openNote(path);
+          return;
+        }
+        if (choice == 'search') {
+          // The search is explicit and read-only; a match is not proof of a move.
+          final match = await exporter.findRelocatedNote(history.contentHash);
+          if (!mounted) return;
+          final candidate = match.verifiedPath;
+          if (candidate == null) {
+            _message(labels.exportHistorySearchUnresolved);
+            return;
+          }
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(labels.exportHistoryMatchTitle),
+              content: Text('${labels.exportHistoryMatchExplanation}\n\n$candidate'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(labels.cancel),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(labels.openExisting),
+                ),
+              ],
+            ),
+          );
+          if (confirmed != true || !mounted) return;
+          final path = await exporter.recheckRelocatedNote(
+            history.contentHash, candidate,
+          );
+          if (!mounted) return;
+          if (path == null) {
+            _message(labels.exportHistorySearchUnresolved);
             return;
           }
           await _openNote(path);

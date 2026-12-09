@@ -83,3 +83,17 @@ M6-02 / EXP-06: add an explicit read-only vault adapter operation to find a uniq
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points. The task acceptance audit remains outstanding. Local environment has no Dart/Flutter executable; new tests and build require CI. Next: verify Fedora CI and integrate an explicit relocation action into the history dialog, preserving the existing collision confirmation and exact-match recheck.
+
+
+## Checkpoint: explicit matching-note discovery in export UI (2026-12-09)
+
+Initial HEAD: 3f06cc2d96c8b71190c07d9aec197784e281c968. Fedora run 48255509831, job 148136113705, completed successfully. Job logs confirm all three full-note goldens, the relocation fixtures, static analysis and the Linux release bundle.
+
+M6-02 / EXP-06: offer an explicit bounded matching-note search when local export history cannot be verified. Show the candidate path and require separate confirmation to open it. Repeat the bounded search before launch and require the identical unique path; ambiguity, edits, renaming or search exhaustion refuse launch. Search and opening do not publish notes, modify history or grant overwrite permission. Added EN/IT labels and a regression fixture covering unchanged, duplicate, renamed and edited candidates. An exact match does not establish that the note was moved rather than copied. Destination identity and older history enumeration remain open.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points. ARB files parsed and exact edit anchors checked during authoring; Dart/Flutter analysis, tests and graphical interaction were not executed locally. New Fedora CI required. Next: verify Fedora CI; continue local destination identity and history acceptance without widening synchronization.

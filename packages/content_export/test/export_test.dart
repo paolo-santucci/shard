@@ -225,6 +225,43 @@ void main() {
     expect(await File(vault.path + '/' + first.relativePath).exists(), isFalse);
   });
 
+  test('relocation confirmation refuses changed or substituted matches',
+      () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    addTearDown(() => vault.delete(recursive: true));
+    final exporter = VaultExporter(vault);
+    final first = await exporter.write(doc);
+    final moved = await File(vault.path + '/' + first.relativePath)
+        .rename(vault.path + '/Moved.md');
+    final candidate = (await exporter.findRelocatedNote(first.sha256))
+        .verifiedPath!;
+    expect(
+      await exporter.recheckRelocatedNote(first.sha256, candidate),
+      candidate,
+    );
+
+    final duplicate = await moved.copy(vault.path + '/Duplicate.md');
+    expect(
+      await exporter.recheckRelocatedNote(first.sha256, candidate),
+      isNull,
+    );
+    await duplicate.delete();
+
+    final renamed = await moved.rename(vault.path + '/RenamedAgain.md');
+    expect(
+      await exporter.recheckRelocatedNote(first.sha256, candidate),
+      isNull,
+    );
+    final newCandidate = (await exporter.findRelocatedNote(first.sha256))
+        .verifiedPath!;
+    await renamed.writeAsString('Personal edits');
+    expect(
+      await exporter.recheckRelocatedNote(first.sha256, newCandidate),
+      isNull,
+    );
+    expect(await renamed.readAsString(), 'Personal edits');
+  });
+
   test('relocation refuses ambiguous matches and incomplete searches',
       () async {
     final vault = await Directory.systemTemp.createTemp('shard-vault-');

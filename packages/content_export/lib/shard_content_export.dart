@@ -272,6 +272,17 @@ class VaultExporter {
     }
   }
 
+  /// Revalidate the exact candidate explicitly selected by the user.
+  /// A different match, ambiguity, edits or an incomplete search must not
+  /// redirect an already confirmed launch to another file.
+  Future<String?> recheckRelocatedNote(
+    String expectedHash,
+    String confirmedPath,
+  ) async {
+    final current = await findRelocatedNote(expectedHash);
+    return current.verifiedPath == confirmedPath ? current.verifiedPath : null;
+  }
+
   Future<ExportResult> write(
     ExportDocument doc, {
     ExistingNotePolicy policy = ExistingNotePolicy.refuse,

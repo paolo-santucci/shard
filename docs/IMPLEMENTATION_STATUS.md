@@ -197,3 +197,8 @@ M6-02 / EXP-06: Fedora run 48236938538 failed before analysis/tests/build becaus
 ## Bounded exact-hash relocation search
 
 M6-02 / EXP-06: the vault adapter now supports an explicit, read-only search for a unique exact-hash Markdown match within the configured vault. It limits entry traversal and total/per-file candidate bytes, excludes hidden entries and symlinks, and returns unresolved on ambiguity or exhaustion. Three regression fixtures cover relocation, ambiguity, budgets and link exclusion. No automatic scan, record mutation, UI integration or concurrent filesystem snapshot is claimed. The initial Fedora run 48253651296 passed, including the previous repair and three export goldens. New CI pending; the dialog action and destination identity remain open.
+
+
+## Explicit matching-note discovery in export UI
+
+M6-02 / EXP-06: offer a bounded read-only search from unresolved/edited export history, show the unique exact-match path, require explicit opening confirmation, and repeat the search to reject changed or substituted candidates. Added EN/IT labels and a regression fixture for ambiguity, renaming and edits after discovery. No automatic scanning, file publication, history mutation or overwrite. The prior Fedora run 48255509831 passed, including relocation fixtures and the three export goldens. New CI pending; graphical validation, destination identity and older history enumeration remain open.
