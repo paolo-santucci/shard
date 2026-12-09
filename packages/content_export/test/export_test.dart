@@ -180,6 +180,31 @@ void main() {
     );
   });
 
+  test('history rejects malformed SHA-256 without opening a note', () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    addTearDown(() => vault.delete(recursive: true));
+    final exporter = VaultExporter(vault);
+    final first = await exporter.write(doc);
+    final file = File(vault.path + '/' + first.relativePath);
+    final original = await file.readAsBytes();
+    for (final hash in [
+      '',
+      first.sha256.substring(1),
+      first.sha256 + '\n',
+      'g' + first.sha256.substring(1),
+    ]) {
+      final result = await exporter.inspectRecordedNote(first.relativePath, hash);
+      expect(result.status, RecordedNoteStatus.unavailable);
+      expect(result.verifiedPath, isNull);
+    }
+    expect(await file.readAsBytes(), original);
+    expect(
+      (await exporter.inspectRecordedNote(first.relativePath, first.sha256))
+          .status,
+      RecordedNoteStatus.unchanged,
+    );
+  });
+
   test('rejects invalid template and keeps source metadata', () {
     expect(() => validateTemplate('{{content}}'), throwsFormatException);
     expect(() => validateTemplate('{{frontmatter}}\n{{unknown}}\n{{content}}'),

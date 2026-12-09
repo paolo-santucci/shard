@@ -189,3 +189,7 @@ M6-03 / EXP-07: configuration export warns when requested images are absent from
 ## Local export history inspection
 
 M6-02 / EXP-06: consult the latest local export record for the item even if the current title or filename differs. Compare the recorded note with its SHA-256 hash using a bounded read and reject unsafe relative paths, symlink components and non-regular files. Warn when the note is changed or unresolved, offer opening a verified exact match, explicit copy, current-filename export (with existing collision confirmation), or cancellation. Recheck before opening. Added local adapter and persistence fixtures and EN/IT labels. No automatic overwrite, scanning, or remote path publication. Exact-hash relocation discovery, destination identity and older history enumeration remain open. Initial Fedora run 48234719575 passed; new CI pending, no local Dart/Flutter runtime.
+
+## Export history compilation repair
+
+M6-02 / EXP-06: Fedora run 48236938538 failed before analysis/tests/build because a duplicate writer body interrupted the SHA-256 regular expression. Restored the history method and removed only the duplicate writer/helper body; the surviving writer/helper suffix matches the previous green commit byte-for-byte. Require exactly 64 lowercase hex characters and add a malformed-hash regression fixture. Existing history tests remain enabled. New CI pending; no relocation discovery or whole-task acceptance claimed.

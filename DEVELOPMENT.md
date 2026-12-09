@@ -57,3 +57,16 @@ M6-02 / EXP-06: query the latest item-scoped local export record before quick or
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points. Acceptance audit is still outstanding. Next: verify Fedora CI; add bounded exact-hash moved-note discovery or correct CI failures first.
+
+## Checkpoint: restore export history compilation (2026-12-09)
+
+Initial HEAD: 54c3479e21df43864b054b058670f89ea2246856. Fedora run 48236938538, job 148074244478, failed in Format diagnostics: unterminated string literal at shard_content_export.dart:165:31, exit code 123. Analysis, tests and Linux release build were skipped. The previous green baseline is 086f9aaf568b4c8de34f19d193055ed9c4d82f4f (run 48234719575).
+
+M6-02 / EXP-06: remove the accidental duplicate writer body embedded in the SHA-256 regular expression and restore the complete history inspection method. Require exactly 64 lowercase hex characters; add malformed-hash regression coverage including a trailing newline and verify the original note remains untouched. Existing history fixtures are retained. The corrected writer and helper suffix was compared byte-for-byte against the preceding green commit; it is unchanged. No CI checks disabled. Dart/Flutter checks not executed locally; new CI required.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | N/D (tests skipped) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points; last successful validation 3/3 on the preceding green HEAD, not on the broken HEAD. This corrective increment does not complete another backlog task. Next: verify Fedora CI; if green, resume bounded exact-hash relocation discovery.
