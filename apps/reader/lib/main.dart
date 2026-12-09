@@ -1343,6 +1343,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _message(labels.chooseVault);
         return;
       }
+      // Pin the configured destination before any export/history dialog.
+      // A retargeted vault alias must not redirect a later confirmation.
+      final directory = Directory(vault);
+      final vaultRoot = await directory.resolveSymbolicLinks();
+      final exporter = VaultExporter(directory, expectedRoot: vaultRoot);
       final article = await db.getArticle(entry.id);
       if (!mounted) return;
       final url = webUri(entry.url);
@@ -1454,7 +1459,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         if (!mounted || keepAvailable == null) return;
         if (!keepAvailable) authorizedImages.clear();
       }
-      final exporter = VaultExporter(Directory(vault));
       var initialPolicy = ExistingNotePolicy.refuse;
       var history = await db.recentLocalExports(entry.id);
       if (!mounted) return;
@@ -1525,6 +1529,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         );
         if (policy == null || !mounted) return;
         if (policy == 'open') {
+          await exporter.resolveRoot();
           await _openNote(existing.path);
           return;
         }
@@ -1538,7 +1543,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       await db.setSetting('export_open_after', openAfter.toString());
       if (mounted) _message(labels.exportSuccess);
       if (openAfter) {
-        await _openNote(vault + Platform.pathSeparator + result.relativePath);
+        final inspection = await exporter.inspectRecordedNote(
+          result.relativePath, result.sha256,
+        );
+        final path = inspection.verifiedPath;
+        if (path != null) {
+          await _openNote(path);
+        } else if (mounted) {
+          _message(labels.exportHistoryUnavailable);
+        }
       }
     } catch (_) {
       if (mounted) _message(labels.exportFailed);

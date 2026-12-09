@@ -146,8 +146,21 @@ class RecordedNoteInspection {
 }
 
 class VaultExporter {
-  VaultExporter(this.vault);
+  VaultExporter(this.vault, {String? expectedRoot})
+      : _expectedRoot = expectedRoot;
   final Directory vault;
+  final String? _expectedRoot;
+
+  /// Resolve the configured destination, refusing a changed canonical path
+  /// during an operation that already presented choices to the user.
+  /// This is a path guard, not a persistent filesystem identity or lock.
+  Future<String> resolveRoot() async {
+    final root = await vault.resolveSymbolicLinks();
+    if (_expectedRoot != null && root != _expectedRoot) {
+      throw FileSystemException('Vault destination changed');
+    }
+    return root;
+  }
 
   /// Inspect a local history record without modifying the vault. Unknown,
   /// inaccessible, oversized and symlinked paths are deliberately unresolved.
@@ -172,7 +185,7 @@ class VaultExporter {
       return unavailable;
     }
     try {
-      var candidate = await vault.resolveSymbolicLinks();
+      var candidate = await resolveRoot();
       for (var i = 0; i < segments.length; i++) {
         candidate = p.join(candidate, segments[i]);
         final expected = i == segments.length - 1
@@ -221,7 +234,7 @@ class VaultExporter {
       return unavailable;
     }
     try {
-      final root = await vault.resolveSymbolicLinks();
+      final root = await resolveRoot();
       final pending = <Directory>[Directory(root)];
       var entries = 0;
       var remaining = maxTotalBytes;
@@ -293,7 +306,7 @@ class VaultExporter {
     Map<Uri, CachedImage> authorizedImages = const {},
   }) async {
     if (!await vault.exists()) throw FileSystemException('Vault not found');
-    final root = await vault.resolveSymbolicLinks();
+    final root = await resolveRoot();
     final dirName = folder ?? switch (doc.source) {
       ExportSource.rss => 'RSS',
       ExportSource.youtube => 'YouTube',

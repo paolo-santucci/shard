@@ -215,3 +215,7 @@ M6-02 / EXP-06: list the most recent twenty item-scoped local paths in determini
 ## Paged local export history
 
 M6-02 / EXP-06: an explicit older-page action makes records beyond the first twenty reachable. The local query uses timestamp/path keyset pagination with one lookahead row, deterministic tie-breaking and item isolation. Navigation does not inspect, open or publish notes. Every older-page selection is explicit; existing hash verification and collision confirmations remain unchanged. Added database and widget regression coverage and EN/IT labels. Initial Fedora run 48279745389 passed, including all three goldens. New CI pending; no local runtime or graphical acceptance claimed. Destination identity remains open.
+
+## Operation-scoped vault destination pinning
+
+M6-02 / EXP-06: resolve the configured vault before export choices and reject a different canonical path during history inspection, explicit matching-note search and publication. Recheck destination before collision-open and verify the newly published note by hash before optional launch. Regression fixture exercises a configured symlink retarget to a different vault containing identical note bytes, with no copy or overwrite permitted. Initial Fedora run 48331982771 passed analysis, tests and Linux release build; new CI pending. This is a canonical-path guard, not persistent destination identity, inode validation or a filesystem lock. Legacy history provenance, destination-scoped records and backup migration remain open.

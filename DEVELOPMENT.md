@@ -137,3 +137,16 @@ M6-02 / EXP-06: remove the twenty-record history visibility cutoff through expli
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Next: verify Fedora CI; continue local destination identity without widening synchronization.
+
+## Checkpoint: pin the configured export destination (2026-12-09)
+
+Initial HEAD: dc03a5a519e443c4f33c0795b75fc92b8aa74da2. Fedora run 48331982771, job 148402668443, completed successfully; logs confirm analysis, the paged-history database fixtures, all three full-note goldens, and Linux release build.
+
+M6-02 / EXP-06: capture the canonical configured vault path before presenting export choices. History inspection, explicit relocation search and publication reject a retargeted configured alias instead of operating on the newly resolved directory. The collision-open path checks the destination again; optional post-publication opening uses a fresh hash inspection, not the mutable configured alias. Added a filesystem regression with identical note bytes in two different vaults and an alias retarget, exercising refusal of inspection/search/copy/overwrite. This is operation-scoped path pinning, not a persisted destination ID, inode identity, filesystem snapshot or defense against all concurrent filesystem changes. No schema or synchronization change. Exact edit anchors checked; local command lookup found no Dart/Flutter executables, so new tests, analysis and Linux build require Fedora CI.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Next: verify Fedora CI; design persistent local destination IDs with legacy history and backup migration handled conservatively.

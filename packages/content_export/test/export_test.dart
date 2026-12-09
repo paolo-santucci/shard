@@ -37,6 +37,42 @@ void main() {
     await expectLater(exporter.write(doc, folder: 'Unsafe'),
         throwsA(isA<FileSystemException>()));
   });
+  test('pinned vault rejects a retargeted destination before reading or writing',
+      () async {
+    final parent = await Directory.systemTemp.createTemp('shard-vault-pin-');
+    addTearDown(() => parent.delete(recursive: true));
+    final firstVault = await Directory('${parent.path}/first').create();
+    final secondVault = await Directory('${parent.path}/second').create();
+    final alias = await Link('${parent.path}/configured').create(firstVault.path);
+    final exporter = VaultExporter(Directory(alias.path),
+        expectedRoot: await firstVault.resolveSymbolicLinks());
+    final first = await exporter.write(doc);
+    final original = File('${firstVault.path}/${first.relativePath}');
+    final other = File('${secondVault.path}/${first.relativePath}');
+    await other.parent.create(recursive: true);
+    await original.copy(other.path);
+    final bytes = await other.readAsBytes();
+    expect((await exporter.inspectRecordedNote(first.relativePath, first.sha256))
+        .status, RecordedNoteStatus.unchanged);
+
+    await alias.update(secondVault.path);
+    expect((await exporter.inspectRecordedNote(first.relativePath, first.sha256))
+        .status, RecordedNoteStatus.unavailable);
+    expect((await exporter.findRelocatedNote(first.sha256)).status,
+        RecordedNoteStatus.unavailable);
+    await expectLater(exporter.write(doc, policy: ExistingNotePolicy.overwrite),
+        throwsA(isA<FileSystemException>()));
+    await expectLater(exporter.write(doc, policy: ExistingNotePolicy.copy),
+        throwsA(isA<FileSystemException>()));
+    expect(await other.readAsBytes(), bytes);
+    expect(await original.readAsBytes(), bytes);
+    expect(await other.parent.list().length, 1);
+
+    await alias.update(firstVault.path);
+    expect((await exporter.inspectRecordedNote(first.relativePath, first.sha256))
+        .status, RecordedNoteStatus.unchanged);
+  });
+
   test('concurrent explicit copies publish unique notes without overwriting',
       () async {
     final vault = await Directory.systemTemp.createTemp('shard-vault-');
