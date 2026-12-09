@@ -31,6 +31,38 @@ void main() {
     expect((await db.latestLocalExport('article:2'))?.relativePath,
         'RSS/Other.md');
   });
+  test('recent local export history is bounded, ordered and item-scoped',
+      () async {
+    final db = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    expect(await db.recentLocalExports('article:1'), isEmpty);
+    for (var index = 0; index < 23; index++) {
+      await db.into(db.exportRecords).insert(
+        ExportRecordsCompanion.insert(
+          itemId: 'article:1',
+          relativePath: 'RSS/Note ${index.toString().padLeft(2, '0')}.md',
+          contentHash: 'hash-$index',
+          exportedAt: DateTime.utc(2026, 12, 2),
+        ),
+      );
+    }
+    await db.into(db.exportRecords).insert(
+      ExportRecordsCompanion.insert(
+        itemId: 'article:2',
+        relativePath: 'RSS/Other.md',
+        contentHash: 'other',
+        exportedAt: DateTime.utc(2026, 12, 3),
+      ),
+    );
+    final recent = await db.recentLocalExports('article:1');
+    expect(recent.length, 20);
+    expect(recent.map((record) => record.contentHash),
+        List.generate(20, (index) => 'hash-$index'));
+    expect((await db.latestLocalExport('article:1'))?.relativePath,
+        recent.first.relativePath);
+    expect((await db.recentLocalExports('article:2')).single.contentHash,
+        'other');
+  });
   test('refresh preserves read/saved state and does not duplicate entries', () async {
     final db = ReaderDatabase(NativeDatabase.memory());
     addTearDown(db.close);

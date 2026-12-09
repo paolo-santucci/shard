@@ -110,3 +110,17 @@ M6-02 / EXP-06: retain explicit copy, current-filename export and cancellation a
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | N/D (running) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points; last confirmed CI validation 3/3 on 3f06cc2d. Whole-task acceptance audit still outstanding. Next: verify Fedora CI; continue local destination identity and older history enumeration.
+
+
+## Checkpoint: bounded selection of older local exports (2026-12-09)
+
+Initial HEAD: 99987506aef391b7328daf786cf5c6f6c666f13c. Fedora run 48274719370, job 148201376632, completed successfully; actual logs confirm all three full-note goldens and the Linux release bundle. Preserved the user's latest AGENTS.md changes.
+
+M6-02 / EXP-06: enumerate up to twenty item-scoped local export records, newest first with deterministic path tie-breaking. When multiple records exist, require explicit selection of a recorded path before invoking the existing hash inspection, relocation search, and open/copy/current-filename/cancel decisions. Selection itself never scans, writes or opens a note. Retain the single-record flow and separate collision confirmation. Added a database regression for bounded ordering and item isolation, a widget regression for older selection/cancel, and EN/IT labels. Destination identity and access beyond the recent twenty remain open. No schema or wire change; no additional local path metadata is synchronized.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. ARB JSON parsed and edit anchors checked. Local command lookup found no Dart/Flutter executables; the new tests and Linux build require Fedora CI. Next: verify Fedora CI; continue local destination identity and remaining history acceptance.

@@ -206,3 +206,8 @@ M6-02 / EXP-06: offer a bounded read-only search from unresolved/edited export h
 ## Recoverable matching-note search and widget coverage
 
 M6-02 / EXP-06: the history dialog now retains explicit copy, current-filename export and cancellation after a bounded matching-note search fails. The extracted dialog preserves explicit confirmation and the adapter's selected-path recheck; four widget regression fixtures cover explicit search, recheck failure, unresolved copy and cancellation. The current-filename action still uses the original collision confirmation. Existing EN/IT strings are reused. The concurrent matching-note discovery implementation remains intact at reconciled HEAD d145f8a; its Fedora run 48273514687 was in progress. New CI pending; no local runtime or graphical acceptance claimed.
+
+
+## Bounded selection of older local exports
+
+M6-02 / EXP-06: list the most recent twenty item-scoped local paths in deterministic order and let the user select an older record before exact-hash inspection. Keep explicit opening, relocation, cancellation and collision safeguards; no automatic scan or write. Database and widget regressions and EN/IT labels added. Initial Fedora run 48274719370 passed; new CI pending. No destination identity or complete history pagination claimed.

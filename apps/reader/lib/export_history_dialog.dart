@@ -8,6 +8,39 @@ enum ExportHistoryAction { cancel, open, copy, current, unavailable }
 
 typedef ExportHistoryDecision = ({ExportHistoryAction action, String? path});
 
+/// Choose a local history record explicitly before inspecting its bytes.
+/// The caller supplies a bounded, most-recent-first list and retains the
+/// matching record/hash. Selecting a path never authorizes opening or writing.
+Future<int?> selectExportHistoryRecord(
+  BuildContext context,
+  List<String> relativePaths,
+) {
+  final labels = AppLocalizations.of(context)!;
+  return showDialog<int>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(labels.exportHistoryChooseTitle),
+      content: SizedBox(
+        width: 480,
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: relativePaths.length,
+          itemBuilder: (context, index) => ListTile(
+            title: Text(relativePaths[index]),
+            onTap: () => Navigator.pop(context, index),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(labels.cancel),
+        ),
+      ],
+    ),
+  );
+}
+
 /// Keep history recovery read-only until the caller receives an explicit
 /// publication decision. A failed search leaves the original export choices
 /// available without requiring the user to restart the export workflow.

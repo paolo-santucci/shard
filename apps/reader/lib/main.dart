@@ -1456,11 +1456,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       }
       final exporter = VaultExporter(Directory(vault));
       var initialPolicy = ExistingNotePolicy.refuse;
-      final history = await db.latestLocalExport(entry.id);
+      final history = await db.recentLocalExports(entry.id);
       if (!mounted) return;
-      if (history != null) {
+      if (history.isNotEmpty) {
+        final selected = history.length == 1
+            ? 0
+            : await selectExportHistoryRecord(
+                context, history.map((record) => record.relativePath).toList(),
+              );
+        if (!mounted || selected == null) return;
+        final record = history[selected];
         final decision = await showExportHistoryDialog(
-          context, exporter, history.relativePath, history.contentHash,
+          context, exporter, record.relativePath, record.contentHash,
         );
         if (!mounted || decision.action == ExportHistoryAction.cancel) return;
         if (decision.action == ExportHistoryAction.unavailable) {

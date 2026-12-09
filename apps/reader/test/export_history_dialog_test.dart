@@ -56,6 +56,40 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('older history selection does not automatically open a note',
+      (tester) async {
+    int? selected;
+    var returned = false;
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: Builder(builder: (context) => TextButton(
+          onPressed: () async {
+            selected = await selectExportHistoryRecord(
+              context, ['RSS/Latest.md', 'RSS/Older.md'],
+            );
+            returned = true;
+          },
+          child: const Text('Choose'),
+        )),
+      ),
+    ));
+    await tester.tap(find.text('Choose'));
+    await tester.pumpAndSettle();
+    expect(returned, isFalse);
+    await tester.tap(find.text('RSS/Older.md'));
+    await tester.pumpAndSettle();
+    expect(returned, isTrue);
+    expect(selected, 1);
+    await tester.tap(find.text('Choose'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(selected, isNull);
+  });
+
   testWidgets('relocation is explicit and rechecked before open', (tester) async {
     final exporter = TestExporter([moved, moved]);
     ExportHistoryDecision? decision;

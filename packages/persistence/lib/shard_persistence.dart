@@ -622,6 +622,19 @@ class ReaderDatabase extends _$ReaderDatabase {
     if (emitSync) await publicSync?.recordSetting(key,value);
   });
 
+  /// Enumerate at most twenty recent local note paths for this item.
+  /// Stable ordering makes the explicit history picker reproducible even
+  /// when several copies were recorded in the same SQLite timestamp second.
+  Future<List<ExportRecord>> recentLocalExports(String id) =>
+      (select(exportRecords)
+            ..where((t) => t.itemId.equals(id))
+            ..orderBy([
+              (t) => OrderingTerm.desc(t.exportedAt),
+              (t) => OrderingTerm.asc(t.relativePath),
+            ])
+            ..limit(20))
+          .get();
+
   /// Local history only; never inferred from a synchronized export flag.
   Future<ExportRecord?> latestLocalExport(String id) =>
       (select(exportRecords)
