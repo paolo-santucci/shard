@@ -131,6 +131,10 @@ Set<Uri> exportImageUris(String markdown) =>
     _remoteImage.allMatches(markdown).map((m) => Uri.tryParse(m[2]!))
         .whereType<Uri>().toSet();
 
+/// Distinct referenced images unavailable for the explicitly requested export.
+Set<Uri> missingExportImageUris(String markdown, Iterable<Uri> available) =>
+    exportImageUris(markdown).difference(available.toSet());
+
 class VaultExporter {
   VaultExporter(this.vault);
   final Directory vault;

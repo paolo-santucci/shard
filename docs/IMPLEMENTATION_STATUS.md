@@ -181,3 +181,7 @@ See DEVELOPMENT.md for the initial comparable measurement.
 ## Concurrent explicit vault copies
 
 M6-02 / EXP-02, EXP-06: retry a bounded suffix after an atomic publication collision only for explicit copy mode, without overwriting the original or following symlinks. Added eight-way concurrent copy and symlink suffix regression tests. Initial Fedora CI 48184058613 passed, including all three export goldens. No local Dart/Flutter runtime available; new CI pending. Missing-asset confirmation and full moved-note recovery remain open.
+
+## Explicit missing-image export choice
+
+M6-03 / EXP-07: configuration export warns when requested images are absent from cache before any vault write. The user can cancel, export text only, or keep available authorized images. Uncopied images remain links; no network fetch. EN/IT localization and a pure export regression test added. Initial Fedora CI 48186084137 passed; new CI and graphical interaction validation are pending. Full moved/changed-note recovery remains open.

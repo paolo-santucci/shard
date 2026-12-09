@@ -31,3 +31,16 @@ M6-02 / EXP-02, EXP-06: when an explicitly requested copy loses a filename race 
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage is unchanged (0 percentage points). Previous validation is evidence for the initial HEAD only. No Dart/Flutter executable available locally; new regression tests require CI. The task acceptance audit remains outstanding; no full phase or project completion is inferred from this increment. Next: verify Fedora CI, then continue explicit missing-asset warning/text-only confirmation and remaining vault-history acceptance.
+
+## Checkpoint: explicit missing-image export choice (2026-12-09)
+
+Initial HEAD: 7664d7b691b98eced2e50b768d5365e17a800f72. Fedora run 48186084137 completed successfully; job logs confirm the three full-note goldens, concurrent explicit-copy and symlink collision tests, and Linux release build.
+
+M6-03 / EXP-07: when copying cached images is explicitly requested and referenced images are unavailable, warn before vault publication and offer cancellation, text-only export, or export with available authorized images (if any). No download or permission expansion. Text-only quick export remains an explicit separate action. Added EN/IT labels and a regression fixture covering distinct missing URLs, complete/empty availability and actual link-only export without attachment directory creation.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points. Acceptance audit is still outstanding. The new missing-image workflow is not whole-task acceptance; no graphical interaction test was run. Local environment has no Dart/Flutter executable; CI must validate analysis, tests and build. Next: verify Fedora CI and continue moved/changed-note history detection under EXP-06.

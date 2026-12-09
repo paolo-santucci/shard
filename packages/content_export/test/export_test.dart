@@ -94,6 +94,37 @@ void main() {
       authorizedImages: {imageUri: image});
     expect(await Directory(vault.path + '/Attachments').list().length, 1);
   });
+  test('missing image detection distinguishes partial and text-only export',
+      () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    addTearDown(() => vault.delete(recursive: true));
+    final available = Uri.parse('https://example.test/a.png');
+    final missing = Uri.parse('https://example.test/b.png');
+    const markdown = '![one](https://example.test/a.png)\n'
+        '![two](https://example.test/b.png)\n'
+        '![again](https://example.test/b.png)';
+    expect(missingExportImageUris(markdown, [available]), {missing});
+    expect(missingExportImageUris(markdown, [available, missing]), isEmpty);
+    expect(missingExportImageUris(markdown, []), {available, missing});
+    expect(missingExportImageUris('No images', []), isEmpty);
+
+    final document = ExportDocument(
+      id: 'article:3',
+      title: 'Text only',
+      sourceName: 'Blog',
+      source: ExportSource.rss,
+      markdown: markdown,
+      status: 'partial',
+    );
+    final result = await VaultExporter(vault).write(document);
+    final note =
+        await File(vault.path + '/' + result.relativePath).readAsString();
+    expect(note, contains('[one](https://example.test/a.png)'));
+    expect(note, contains('[two](https://example.test/b.png)'));
+    expect(note, isNot(contains('![[')));
+    expect(await Directory(vault.path + '/Attachments').exists(), isFalse);
+  });
+
   test('rejects invalid template and keeps source metadata', () {
     expect(() => validateTemplate('{{content}}'), throwsFormatException);
     expect(() => validateTemplate('{{frontmatter}}\n{{unknown}}\n{{content}}'),

@@ -1425,6 +1425,34 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         }
       }
       if (!mounted) return;
+      if (includeImages &&
+          missingExportImageUris(document.markdown, authorizedImages.keys)
+              .isNotEmpty) {
+        final keepAvailable = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(labels.missingExportImages),
+            content: Text(labels.missingExportImagesExplanation),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(labels.cancel),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(labels.exportTextOnly),
+              ),
+              if (authorizedImages.isNotEmpty)
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(labels.exportAvailableImages),
+                ),
+            ],
+          ),
+        );
+        if (!mounted || keepAvailable == null) return;
+        if (!keepAvailable) authorizedImages.clear();
+      }
       final exporter = VaultExporter(Directory(vault));
       ExportResult result;
       try {
