@@ -70,3 +70,16 @@ M6-02 / EXP-06: remove the accidental duplicate writer body embedded in the SHA-
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | N/D (tests skipped) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points; last successful validation 3/3 on the preceding green HEAD, not on the broken HEAD. This corrective increment does not complete another backlog task. Next: verify Fedora CI; if green, resume bounded exact-hash relocation discovery.
+
+## Checkpoint: bounded exact-hash relocation search (2026-12-09)
+
+Initial HEAD: 253851889c7cfc6a048a6a3f0ae77b30fab6b8b8. Fedora run 48253651296, job 148129925694, completed successfully. Job logs confirm all three full-note goldens, history inspection and malformed-hash regression tests passed; the Linux release bundle was built.
+
+M6-02 / EXP-06: add an explicit read-only vault adapter operation to find a uniquely matching relocated Markdown note by recorded SHA-256. Bound traversal to 2,000 entries and candidate reads to 64 MiB total (16 MiB per note); skip hidden entries, symlinks and oversized/empty notes. Refuse ambiguous, incomplete and invalid-hash searches. Preserve existing inspection behavior and do not write files, update history, or automatically scan on export. Three regression fixtures cover nested renaming, ambiguity, entry/byte limits, invalid hashes, and hidden/symlink exclusion. The UI trigger, revalidation before opening, and destination identity remain follow-ups. Like existing history inspection, this is not a filesystem snapshot against concurrent external mutations.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points. The task acceptance audit remains outstanding. Local environment has no Dart/Flutter executable; new tests and build require CI. Next: verify Fedora CI and integrate an explicit relocation action into the history dialog, preserving the existing collision confirmation and exact-match recheck.

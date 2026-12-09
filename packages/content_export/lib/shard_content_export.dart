@@ -154,9 +154,14 @@ class VaultExporter {
   Future<RecordedNoteInspection> inspectRecordedNote(
     String relativePath,
     String expectedHash,
+  ) => _inspectRecordedNote(relativePath, expectedHash, 16 * 1024 * 1024);
+
+  Future<RecordedNoteInspection> _inspectRecordedNote(
+    String relativePath,
+    String expectedHash,
+    int maxBytes,
   ) async {
     const unavailable = RecordedNoteInspection(RecordedNoteStatus.unavailable);
-    const maxBytes = 16 * 1024 * 1024;
     final segments = relativePath.split('/');
     if (p.isAbsolute(relativePath) ||
         relativePath.contains('\\') ||
@@ -190,6 +195,76 @@ class VaultExporter {
         RecordedNoteStatus.unchanged,
         verifiedPath: candidate,
       );
+    } on FileSystemException {
+      return unavailable;
+    } on ArgumentError {
+      return unavailable;
+    }
+  }
+
+  /// Explicit, read-only relocation search within the configured vault.
+  /// Only a unique exact match in the eligible, bounded search is returned.
+  /// Hidden entries, links and oversized notes are not eligible. An
+  /// incomplete or ambiguous search is unresolved, never an overwrite hint.
+  Future<RecordedNoteInspection> findRelocatedNote(
+    String expectedHash, {
+    int maxEntries = 2000,
+    int maxTotalBytes = 64 * 1024 * 1024,
+  }) async {
+    const unavailable = RecordedNoteInspection(RecordedNoteStatus.unavailable);
+    if (expectedHash.length != 64 ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedHash) ||
+        maxEntries < 1 ||
+        maxEntries > 2000 ||
+        maxTotalBytes < 1 ||
+        maxTotalBytes > 64 * 1024 * 1024) {
+      return unavailable;
+    }
+    try {
+      final root = await vault.resolveSymbolicLinks();
+      final pending = <Directory>[Directory(root)];
+      var entries = 0;
+      var remaining = maxTotalBytes;
+      RecordedNoteInspection? match;
+      while (pending.isNotEmpty) {
+        final directory = pending.removeLast();
+        if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+                FileSystemEntityType.directory ||
+            await directory.resolveSymbolicLinks() != directory.path) {
+          return unavailable;
+        }
+        await for (final entity in directory.list(followLinks: false)) {
+          if (++entries > maxEntries) return unavailable;
+          if (p.basename(entity.path).startsWith('.')) continue;
+          final kind =
+              await FileSystemEntity.type(entity.path, followLinks: false);
+          if (kind == FileSystemEntityType.link) continue;
+          if (kind == FileSystemEntityType.directory) {
+            pending.add(Directory(entity.path));
+            continue;
+          }
+          if (kind != FileSystemEntityType.file ||
+              !entity.path.endsWith('.md')) {
+            continue;
+          }
+          final length = await File(entity.path).length();
+          // Shard exports are nonempty; do not open zero-length special files.
+          if (length == 0 || length > 16 * 1024 * 1024) continue;
+          if (length > remaining) return unavailable;
+          remaining -= length;
+          final relative = p.relative(entity.path, from: root);
+          final inspection =
+              await _inspectRecordedNote(relative, expectedHash, length);
+          if (inspection.status == RecordedNoteStatus.unavailable) {
+            return unavailable;
+          }
+          if (inspection.status == RecordedNoteStatus.unchanged) {
+            if (match != null) return unavailable;
+            match = inspection;
+          }
+        }
+      }
+      return match ?? unavailable;
     } on FileSystemException {
       return unavailable;
     } on ArgumentError {

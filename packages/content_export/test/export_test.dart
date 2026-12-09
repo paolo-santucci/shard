@@ -205,6 +205,71 @@ void main() {
     );
   });
 
+  test('relocation finds a unique moved note without changing the vault',
+      () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    addTearDown(() => vault.delete(recursive: true));
+    final exporter = VaultExporter(vault);
+    final first = await exporter.write(doc);
+    final folder = await Directory(vault.path + '/Archive/2026')
+        .create(recursive: true);
+    final moved = await File(vault.path + '/' + first.relativePath)
+        .rename(folder.path + '/Renamed.md');
+    final bytes = await moved.readAsBytes();
+    await File(folder.path + '/Other.md').writeAsString('Different note');
+
+    final result = await exporter.findRelocatedNote(first.sha256);
+    expect(result.status, RecordedNoteStatus.unchanged);
+    expect(result.verifiedPath, await moved.resolveSymbolicLinks());
+    expect(await moved.readAsBytes(), bytes);
+    expect(await File(vault.path + '/' + first.relativePath).exists(), isFalse);
+  });
+
+  test('relocation refuses ambiguous matches and incomplete searches',
+      () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    addTearDown(() => vault.delete(recursive: true));
+    final exporter = VaultExporter(vault);
+    final first = await exporter.write(doc);
+    final file = File(vault.path + '/' + first.relativePath);
+    final duplicate = await file.copy(vault.path + '/Duplicate.md');
+    final ambiguous = await exporter.findRelocatedNote(first.sha256);
+    expect(ambiguous.status, RecordedNoteStatus.unavailable);
+    expect(ambiguous.verifiedPath, isNull);
+    await duplicate.delete();
+
+    for (final result in [
+      await exporter.findRelocatedNote(first.sha256, maxEntries: 1),
+      await exporter.findRelocatedNote(first.sha256, maxTotalBytes: 1),
+      await exporter.findRelocatedNote('invalid'),
+    ]) {
+      expect(result.status, RecordedNoteStatus.unavailable);
+      expect(result.verifiedPath, isNull);
+    }
+    expect(await file.exists(), isTrue);
+  });
+
+  test('relocation does not follow links or inspect hidden directories',
+      () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    final outside = await Directory.systemTemp.createTemp('shard-outside-');
+    addTearDown(() => vault.delete(recursive: true));
+    addTearDown(() => outside.delete(recursive: true));
+    final exporter = VaultExporter(vault);
+    final first = await exporter.write(doc);
+    final moved = await File(vault.path + '/' + first.relativePath)
+        .rename(outside.path + '/Outside.md');
+    await Link(vault.path + '/Linked.md').create(moved.path);
+    await Link(vault.path + '/LinkedDir').create(outside.path);
+    final hidden = await Directory(vault.path + '/.hidden').create();
+    await moved.copy(hidden.path + '/Hidden.md');
+
+    final result = await exporter.findRelocatedNote(first.sha256);
+    expect(result.status, RecordedNoteStatus.unavailable);
+    expect(result.verifiedPath, isNull);
+    expect(await moved.exists(), isTrue);
+  });
+
   test('rejects invalid template and keeps source metadata', () {
     expect(() => validateTemplate('{{content}}'), throwsFormatException);
     expect(() => validateTemplate('{{frontmatter}}\n{{unknown}}\n{{content}}'),

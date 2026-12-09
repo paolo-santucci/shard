@@ -193,3 +193,7 @@ M6-02 / EXP-06: consult the latest local export record for the item even if the 
 ## Export history compilation repair
 
 M6-02 / EXP-06: Fedora run 48236938538 failed before analysis/tests/build because a duplicate writer body interrupted the SHA-256 regular expression. Restored the history method and removed only the duplicate writer/helper body; the surviving writer/helper suffix matches the previous green commit byte-for-byte. Require exactly 64 lowercase hex characters and add a malformed-hash regression fixture. Existing history tests remain enabled. New CI pending; no relocation discovery or whole-task acceptance claimed.
+
+## Bounded exact-hash relocation search
+
+M6-02 / EXP-06: the vault adapter now supports an explicit, read-only search for a unique exact-hash Markdown match within the configured vault. It limits entry traversal and total/per-file candidate bytes, excludes hidden entries and symlinks, and returns unresolved on ambiguity or exhaustion. Three regression fixtures cover relocation, ambiguity, budgets and link exclusion. No automatic scan, record mutation, UI integration or concurrent filesystem snapshot is claimed. The initial Fedora run 48253651296 passed, including the previous repair and three export goldens. New CI pending; the dialog action and destination identity remain open.
