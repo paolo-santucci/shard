@@ -211,3 +211,7 @@ M6-02 / EXP-06: the history dialog now retains explicit copy, current-filename e
 ## Bounded selection of older local exports
 
 M6-02 / EXP-06: list the most recent twenty item-scoped local paths in deterministic order and let the user select an older record before exact-hash inspection. Keep explicit opening, relocation, cancellation and collision safeguards; no automatic scan or write. Database and widget regressions and EN/IT labels added. Initial Fedora run 48274719370 passed; new CI pending. No destination identity or complete history pagination claimed.
+
+## Paged local export history
+
+M6-02 / EXP-06: an explicit older-page action makes records beyond the first twenty reachable. The local query uses timestamp/path keyset pagination with one lookahead row, deterministic tie-breaking and item isolation. Navigation does not inspect, open or publish notes. Every older-page selection is explicit; existing hash verification and collision confirmations remain unchanged. Added database and widget regression coverage and EN/IT labels. Initial Fedora run 48279745389 passed, including all three goldens. New CI pending; no local runtime or graphical acceptance claimed. Destination identity remains open.

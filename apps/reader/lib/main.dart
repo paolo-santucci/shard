@@ -1456,16 +1456,37 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       }
       final exporter = VaultExporter(Directory(vault));
       var initialPolicy = ExistingNotePolicy.refuse;
-      final history = await db.recentLocalExports(entry.id);
+      var history = await db.recentLocalExports(entry.id);
       if (!mounted) return;
-      if (history.isNotEmpty) {
-        final selected = history.length == 1
-            ? 0
-            : await selectExportHistoryRecord(
-                context, history.map((record) => record.relativePath).toList(),
-              );
-        if (!mounted || selected == null) return;
-        final record = history[selected];
+      if (history.records.isNotEmpty) {
+        ExportRecord? record;
+        if (history.records.length == 1 && !history.hasOlder) {
+          record = history.records.single;
+        }
+        // Each explicit older action reads only the next page. Keep the
+        // selected record/hash together and never open or write while paging.
+        while (record == null) {
+          final selection = await selectExportHistoryRecord(
+            context,
+            history.records.map((record) => record.relativePath).toList(),
+            hasOlder: history.hasOlder,
+          );
+          if (!mounted || selection == null) return;
+          if (selection.older) {
+            history = await db.recentLocalExports(
+              entry.id, after: history.records.last,
+            );
+            if (!mounted) return;
+            if (history.records.isEmpty) {
+              _message(labels.exportHistoryUnavailable);
+              return;
+            }
+            continue;
+          }
+          final index = selection.index;
+          if (index == null) return;
+          record = history.records[index];
+        }
         final decision = await showExportHistoryDialog(
           context, exporter, record.relativePath, record.contentHash,
         );

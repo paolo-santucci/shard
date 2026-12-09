@@ -58,7 +58,7 @@ void main() {
 
   testWidgets('older history selection does not automatically open a note',
       (tester) async {
-    int? selected;
+    ExportHistorySelection? selected;
     var returned = false;
     await tester.pumpWidget(MaterialApp(
       locale: const Locale('en'),
@@ -69,6 +69,7 @@ void main() {
           onPressed: () async {
             selected = await selectExportHistoryRecord(
               context, ['RSS/Latest.md', 'RSS/Older.md'],
+              hasOlder: true,
             );
             returned = true;
           },
@@ -82,7 +83,12 @@ void main() {
     await tester.tap(find.text('RSS/Older.md'));
     await tester.pumpAndSettle();
     expect(returned, isTrue);
-    expect(selected, 1);
+    expect(selected, (index: 1, older: false));
+    await tester.tap(find.text('Choose'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Older exports'));
+    await tester.pumpAndSettle();
+    expect(selected, (index: null, older: true));
     await tester.tap(find.text('Choose'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));

@@ -8,15 +8,18 @@ enum ExportHistoryAction { cancel, open, copy, current, unavailable }
 
 typedef ExportHistoryDecision = ({ExportHistoryAction action, String? path});
 
+typedef ExportHistorySelection = ({int? index, bool older});
+
 /// Choose a local history record explicitly before inspecting its bytes.
 /// The caller supplies a bounded, most-recent-first list and retains the
 /// matching record/hash. Selecting a path never authorizes opening or writing.
-Future<int?> selectExportHistoryRecord(
+Future<ExportHistorySelection?> selectExportHistoryRecord(
   BuildContext context,
-  List<String> relativePaths,
-) {
+  List<String> relativePaths, {
+  bool hasOlder = false,
+}) {
   final labels = AppLocalizations.of(context)!;
-  return showDialog<int>(
+  return showDialog<ExportHistorySelection>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(labels.exportHistoryChooseTitle),
@@ -27,11 +30,18 @@ Future<int?> selectExportHistoryRecord(
           itemCount: relativePaths.length,
           itemBuilder: (context, index) => ListTile(
             title: Text(relativePaths[index]),
-            onTap: () => Navigator.pop(context, index),
+            onTap: () => Navigator.pop(context, (index: index, older: false)),
           ),
         ),
       ),
       actions: [
+        if (hasOlder)
+          TextButton(
+            onPressed: () => Navigator.pop(
+              context, (index: null, older: true),
+            ),
+            child: Text(labels.exportHistoryOlder),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(labels.cancel),

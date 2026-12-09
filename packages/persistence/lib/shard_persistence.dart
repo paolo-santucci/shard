@@ -622,18 +622,30 @@ class ReaderDatabase extends _$ReaderDatabase {
     if (emitSync) await publicSync?.recordSetting(key,value);
   });
 
-  /// Enumerate at most twenty recent local note paths for this item.
-  /// Stable ordering makes the explicit history picker reproducible even
-  /// when several copies were recorded in the same SQLite timestamp second.
-  Future<List<ExportRecord>> recentLocalExports(String id) =>
-      (select(exportRecords)
-            ..where((t) => t.itemId.equals(id))
-            ..orderBy([
-              (t) => OrderingTerm.desc(t.exportedAt),
-              (t) => OrderingTerm.asc(t.relativePath),
-            ])
-            ..limit(20))
-          .get();
+  /// Read one item-scoped history page, with one extra row to establish
+  /// whether an older page exists. The last visible record is the cursor.
+  /// Path ordering breaks timestamp ties without skipping equal-time copies.
+  /// This is live local history, not a snapshot across multiple page reads.
+  Future<({List<ExportRecord> records, bool hasOlder})> recentLocalExports(
+    String id, {ExportRecord? after}
+  ) async {
+    final rows = await (select(exportRecords)
+          ..where((t) {
+            final scoped = t.itemId.equals(id);
+            if (after == null) return scoped;
+            return scoped &
+                (t.exportedAt.isSmallerThanValue(after.exportedAt) |
+                    (t.exportedAt.equals(after.exportedAt) &
+                        t.relativePath.isBiggerThanValue(after.relativePath)));
+          })
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.exportedAt),
+            (t) => OrderingTerm.asc(t.relativePath),
+          ])
+          ..limit(21))
+        .get();
+    return (records: rows.take(20).toList(), hasOlder: rows.length > 20);
+  }
 
   /// Local history only; never inferred from a synchronized export flag.
   Future<ExportRecord?> latestLocalExport(String id) =>

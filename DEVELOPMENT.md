@@ -124,3 +124,16 @@ M6-02 / EXP-06: enumerate up to twenty item-scoped local export records, newest 
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. ARB JSON parsed and edit anchors checked. Local command lookup found no Dart/Flutter executables; the new tests and Linux build require Fedora CI. Next: verify Fedora CI; continue local destination identity and remaining history acceptance.
+
+## Checkpoint: paged local export history (2026-12-09)
+
+Initial HEAD: ec1b5329abf2e0b9ad90a8132eb8fd84a52f1e8d. Fedora run 48279745389, job 148218832493, completed successfully. Logs confirm analysis, the history selection and database fixtures, all three full-note goldens, and Linux release build.
+
+M6-02 / EXP-06: remove the twenty-record history visibility cutoff through explicit older-page navigation. Fetch twenty visible records plus one lookahead row, with a timestamp/path keyset cursor and item isolation. Selection after navigation remains explicit, even on a single-record older page. Paging is read-only and does not alter hash verification, relocation, collision or overwrite decisions. Added regression assertions for same-time records spanning pages, timestamp boundaries, exact page exhaustion, item isolation and the distinct widget navigation/cancel decisions. Updated EN/IT labels and ADR-012. Pages are live, not a cross-query snapshot; cancel and restart to return to newest. Destination identity remains open. ARB JSON parsed and exact edit anchors checked; Dart/Flutter executables unavailable locally, so tests, analysis and build of the new code require CI.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Next: verify Fedora CI; continue local destination identity without widening synchronization.

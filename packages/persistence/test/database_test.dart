@@ -35,7 +35,9 @@ void main() {
       () async {
     final db = ReaderDatabase(NativeDatabase.memory());
     addTearDown(db.close);
-    expect(await db.recentLocalExports('article:1'), isEmpty);
+    final empty = await db.recentLocalExports('article:1');
+    expect(empty.records, isEmpty);
+    expect(empty.hasOlder, isFalse);
     for (var index = 0; index < 23; index++) {
       await db.into(db.exportRecords).insert(
         ExportRecordsCompanion.insert(
@@ -55,13 +57,50 @@ void main() {
       ),
     );
     final recent = await db.recentLocalExports('article:1');
-    expect(recent.length, 20);
-    expect(recent.map((record) => record.contentHash),
+    expect(recent.records.length, 20);
+    expect(recent.hasOlder, isTrue);
+    expect(recent.records.map((record) => record.contentHash),
         List.generate(20, (index) => 'hash-$index'));
     expect((await db.latestLocalExport('article:1'))?.relativePath,
-        recent.first.relativePath);
-    expect((await db.recentLocalExports('article:2')).single.contentHash,
-        'other');
+        recent.records.first.relativePath);
+    final older = await db.recentLocalExports(
+      'article:1', after: recent.records.last,
+    );
+    expect(older.records.map((record) => record.contentHash),
+        ['hash-20', 'hash-21', 'hash-22']);
+    expect(older.hasOlder, isFalse);
+    final exhausted = await db.recentLocalExports(
+      'article:1', after: older.records.last,
+    );
+    expect(exhausted.records, isEmpty);
+    expect(exhausted.hasOlder, isFalse);
+    final other = await db.recentLocalExports('article:2');
+    expect(other.records.single.contentHash, 'other');
+    expect(other.hasOlder, isFalse);
+  });
+  test('local history cursor crosses timestamp boundaries without duplicates',
+      () async {
+    final db = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    for (var index = 0; index < 40; index++) {
+      await db.into(db.exportRecords).insert(
+        ExportRecordsCompanion.insert(
+          itemId: 'article:1',
+          relativePath: 'RSS/Note ${index.toString().padLeft(2, '0')}.md',
+          contentHash: 'hash-$index',
+          exportedAt: DateTime.utc(2026, 12, index < 19 ? 2 : 1),
+        ),
+      );
+    }
+    final first = await db.recentLocalExports('article:1');
+    final second = await db.recentLocalExports(
+      'article:1', after: first.records.last,
+    );
+    expect(first.hasOlder, isTrue);
+    expect(second.hasOlder, isFalse);
+    expect(second.records.length, 20);
+    expect([...first.records, ...second.records].map((r) => r.contentHash),
+        List.generate(40, (index) => 'hash-$index'));
   });
   test('refresh preserves read/saved state and does not duplicate entries', () async {
     final db = ReaderDatabase(NativeDatabase.memory());
