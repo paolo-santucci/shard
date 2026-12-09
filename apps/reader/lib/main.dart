@@ -1454,10 +1454,67 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         if (!keepAvailable) authorizedImages.clear();
       }
       final exporter = VaultExporter(Directory(vault));
+      var initialPolicy = ExistingNotePolicy.refuse;
+      final history = await db.latestLocalExport(entry.id);
+      if (!mounted) return;
+      if (history != null) {
+        final inspection = await exporter.inspectRecordedNote(
+          history.relativePath, history.contentHash,
+        );
+        if (!mounted) return;
+        final explanation = switch (inspection.status) {
+          RecordedNoteStatus.unchanged => labels.exportHistoryUnchanged,
+          RecordedNoteStatus.changed => labels.exportHistoryChanged,
+          RecordedNoteStatus.unavailable => labels.exportHistoryUnavailable,
+        };
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(labels.exportHistoryTitle),
+            content: Text('$explanation\n\n${history.relativePath}'),
+            actions: [
+              if (inspection.verifiedPath != null)
+                TextButton(
+                  onPressed: () => Navigator.pop(context, 'open'),
+                  child: Text(labels.openExisting),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'copy'),
+                child: Text(labels.createCopy),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'continue'),
+                child: Text(labels.exportCurrentFilename),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(labels.cancel),
+              ),
+            ],
+          ),
+        );
+        if (choice == null || !mounted) return;
+        if (choice == 'open') {
+          // Recheck before launch: a note can change while the dialog is open.
+          final current = await exporter.inspectRecordedNote(
+            history.relativePath, history.contentHash,
+          );
+          if (!mounted) return;
+          final path = current.verifiedPath;
+          if (path == null) {
+            _message(labels.exportHistoryUnavailable);
+            return;
+          }
+          await _openNote(path);
+          return;
+        }
+        if (choice == 'copy') initialPolicy = ExistingNotePolicy.copy;
+      }
       ExportResult result;
       try {
         result = await exporter.write(document, personalNotes: includeNotes, template: template,
-          attachmentFolder: attachmentFolder, authorizedImages: authorizedImages);
+          attachmentFolder: attachmentFolder, authorizedImages: authorizedImages,
+          policy: initialPolicy);
       } on ExistingNote catch (existing) {
         if (!mounted) return;
         final policy = await showDialog<String>(

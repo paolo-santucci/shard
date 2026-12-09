@@ -622,6 +622,17 @@ class ReaderDatabase extends _$ReaderDatabase {
     if (emitSync) await publicSync?.recordSetting(key,value);
   });
 
+  /// Local history only; never inferred from a synchronized export flag.
+  Future<ExportRecord?> latestLocalExport(String id) =>
+      (select(exportRecords)
+            ..where((t) => t.itemId.equals(id))
+            ..orderBy([
+              (t) => OrderingTerm.desc(t.exportedAt),
+              (t) => OrderingTerm.asc(t.relativePath),
+            ])
+            ..limit(1))
+          .getSingleOrNull();
+
   Future<void> recordExport(String id, String relativePath, String hash) =>
       transaction(() async {
         await into(exportRecords).insertOnConflictUpdate(

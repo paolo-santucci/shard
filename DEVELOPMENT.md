@@ -44,3 +44,16 @@ M6-03 / EXP-07: when copying cached images is explicitly requested and reference
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points. Acceptance audit is still outstanding. The new missing-image workflow is not whole-task acceptance; no graphical interaction test was run. Local environment has no Dart/Flutter executable; CI must validate analysis, tests and build. Next: verify Fedora CI and continue moved/changed-note history detection under EXP-06.
+
+## Checkpoint: inspect local export history (2026-12-09)
+
+Initial HEAD: 086f9aaf568b4c8de34f19d193055ed9c4d82f4f. Fedora run 48234719575 passed analysis, tests and Linux release build. Its job log confirms all three full-note goldens, concurrent explicit copies and missing-image detection passed.
+
+M6-02 / EXP-06: query the latest item-scoped local export record before quick or configured publication, inspect the recorded vault-relative path and compare bounded SHA-256 content. Warn on edited, missing or unverifiable notes, allow opening only a verified exact match (rechecked before launch), explicit copy, export under current filename with existing collision confirmation, or cancellation. Reject traversal and symlink components in history inspection. No history paths or hashes are synchronized. Added adapter and persistence regression fixtures and EN/IT labels. This intentionally does not scan the vault for relocated notes, enumerate older records, or bind historical records to a destination ID; those remain follow-ups. No graphical interaction test or local Dart/Flutter execution is available.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points. Acceptance audit is still outstanding. Next: verify Fedora CI; add bounded exact-hash moved-note discovery or correct CI failures first.

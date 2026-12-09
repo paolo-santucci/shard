@@ -5,6 +5,32 @@ import 'package:shard_persistence/shard_persistence.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('latest local export is item-scoped and deterministically ordered',
+      () async {
+    final db = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    expect(await db.latestLocalExport('article:1'), isNull);
+    for (final (id, path, date) in [
+      ('article:1', 'RSS/Old.md', DateTime.utc(2026, 12, 1)),
+      ('article:1', 'RSS/Z.md', DateTime.utc(2026, 12, 2)),
+      ('article:1', 'RSS/A.md', DateTime.utc(2026, 12, 2)),
+      ('article:2', 'RSS/Other.md', DateTime.utc(2026, 12, 3)),
+    ]) {
+      await db.into(db.exportRecords).insert(
+        ExportRecordsCompanion.insert(
+          itemId: id,
+          relativePath: path,
+          contentHash: 'hash',
+          exportedAt: date,
+        ),
+      );
+    }
+    final latest = await db.latestLocalExport('article:1');
+    expect(latest?.relativePath, 'RSS/A.md');
+    expect(latest?.contentHash, 'hash');
+    expect((await db.latestLocalExport('article:2'))?.relativePath,
+        'RSS/Other.md');
+  });
   test('refresh preserves read/saved state and does not duplicate entries', () async {
     final db = ReaderDatabase(NativeDatabase.memory());
     addTearDown(db.close);

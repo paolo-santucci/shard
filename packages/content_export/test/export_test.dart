@@ -125,6 +125,61 @@ void main() {
     expect(await Directory(vault.path + '/Attachments').exists(), isFalse);
   });
 
+  test('history distinguishes unchanged, edited and missing notes', () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    addTearDown(() => vault.delete(recursive: true));
+    final exporter = VaultExporter(vault);
+    final first = await exporter.write(doc);
+    final file = File(vault.path + '/' + first.relativePath);
+    final unchanged =
+        await exporter.inspectRecordedNote(first.relativePath, first.sha256);
+    expect(unchanged.status, RecordedNoteStatus.unchanged);
+    expect(unchanged.verifiedPath, await file.resolveSymbolicLinks());
+
+    await file.writeAsString('Personal annotations');
+    final changed =
+        await exporter.inspectRecordedNote(first.relativePath, first.sha256);
+    expect(changed.status, RecordedNoteStatus.changed);
+    expect(changed.verifiedPath, isNull);
+    final moved = await file.rename(vault.path + '/Moved.md');
+    final missing =
+        await exporter.inspectRecordedNote(first.relativePath, first.sha256);
+    expect(missing.status, RecordedNoteStatus.unavailable);
+    expect(missing.verifiedPath, isNull);
+    expect(await moved.readAsString(), 'Personal annotations');
+  });
+
+  test('history refuses traversal, symlinks and oversized notes', () async {
+    final vault = await Directory.systemTemp.createTemp('shard-vault-');
+    addTearDown(() => vault.delete(recursive: true));
+    final exporter = VaultExporter(vault);
+    final first = await exporter.write(doc);
+    final file = File(vault.path + '/' + first.relativePath);
+    await Link(vault.path + '/Linked.md').create(file.path);
+    await Link(vault.path + '/LinkedDir').create(file.parent.path);
+    for (final path in [
+      '../outside.md',
+      file.path,
+      'Linked.md',
+      'LinkedDir/' + first.relativePath.split('/').last,
+    ]) {
+      final result = await exporter.inspectRecordedNote(path, first.sha256);
+      expect(result.status, RecordedNoteStatus.unavailable);
+      expect(result.verifiedPath, isNull);
+    }
+    final handle = await file.open(mode: FileMode.append);
+    try {
+      await handle.truncate(16 * 1024 * 1024 + 1);
+    } finally {
+      await handle.close();
+    }
+    expect(
+      (await exporter.inspectRecordedNote(first.relativePath, first.sha256))
+          .status,
+      RecordedNoteStatus.unavailable,
+    );
+  });
+
   test('rejects invalid template and keeps source metadata', () {
     expect(() => validateTemplate('{{content}}'), throwsFormatException);
     expect(() => validateTemplate('{{frontmatter}}\n{{unknown}}\n{{content}}'),

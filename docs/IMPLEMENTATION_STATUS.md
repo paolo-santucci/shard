@@ -185,3 +185,7 @@ M6-02 / EXP-02, EXP-06: retry a bounded suffix after an atomic publication colli
 ## Explicit missing-image export choice
 
 M6-03 / EXP-07: configuration export warns when requested images are absent from cache before any vault write. The user can cancel, export text only, or keep available authorized images. Uncopied images remain links; no network fetch. EN/IT localization and a pure export regression test added. Initial Fedora CI 48186084137 passed; new CI and graphical interaction validation are pending. Full moved/changed-note recovery remains open.
+
+## Local export history inspection
+
+M6-02 / EXP-06: consult the latest local export record for the item even if the current title or filename differs. Compare the recorded note with its SHA-256 hash using a bounded read and reject unsafe relative paths, symlink components and non-regular files. Warn when the note is changed or unresolved, offer opening a verified exact match, explicit copy, current-filename export (with existing collision confirmation), or cancellation. Recheck before opening. Added local adapter and persistence fixtures and EN/IT labels. No automatic overwrite, scanning, or remote path publication. Exact-hash relocation discovery, destination identity and older history enumeration remain open. Initial Fedora run 48234719575 passed; new CI pending, no local Dart/Flutter runtime.
