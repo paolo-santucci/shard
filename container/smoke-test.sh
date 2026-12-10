@@ -163,6 +163,9 @@ section "Command-line tools"
 for tool in git gh git-filter-repo vim rg curl unzip zip jq shellcheck python3 sqlite3 clang cmake ninja pkg-config xvfb-run dbus-run-session mpv bash; do
     if command -v "$tool" >/dev/null 2>&1; then
         ok "$tool on PATH: $(tool_version "$tool")"
+    elif [[ "$tool" == git-filter-repo ]] && git filter-repo --version >/dev/null 2>&1; then
+        # Fedora installs it in git's exec path, not on PATH.
+        ok "git-filter-repo in git's exec path: $(git filter-repo --version 2>&1)"
     else
         bad "$tool installed" "$tool not found on PATH"
     fi
@@ -251,7 +254,7 @@ fi
 
 dart_works() {
     printf 'void main() { print([1, 2, 3].fold<int>(0, (a, b) => a + b)); }\n' > "$WORK/hello.dart" \
-        && [[ "$(dart run "$WORK/hello.dart")" == "6" ]]
+        && [[ "$(cd "$WORK" && dart run hello.dart)" == "6" ]]
 }
 check "dart runs a program" dart_works
 
