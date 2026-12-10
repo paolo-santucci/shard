@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # The *_works helpers below are called indirectly through check(); shellcheck
-# cannot see that and reports them as unreachable.
-# shellcheck disable=SC2317
+# cannot see that and reports them as unreachable (SC2317) or never invoked
+# (SC2329, newer releases).
+# shellcheck disable=SC2317,SC2329
 #
 # container/smoke-test.sh — health checks for the Shard development
 # container. Installed in the image as `shard-smoke-test`.
@@ -299,7 +300,9 @@ fts5_works() {
 }
 check "SQLite has FTS5" fts5_works
 
+# shellcheck disable=SC2016 # expanded by the inner shell, on purpose
 check "Xvfb starts a display (xvfb-run)" xvfb-run -a sh -c 'test -n "$DISPLAY"'
+# shellcheck disable=SC2016 # expanded by the inner shell, on purpose
 check "a private session D-Bus starts (dbus-run-session)" dbus-run-session -- sh -c 'test -n "$DBUS_SESSION_BUS_ADDRESS"'
 if command -v gnome-keyring-daemon >/dev/null 2>&1; then
     ok "gnome-keyring-daemon installed (Secret Service for libsecret)"
