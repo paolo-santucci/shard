@@ -129,7 +129,8 @@ jobs:
           cache-to: type=gha,scope=container,mode=max
 
       - name: Report image size
-        run: docker image ls "$TEST_TAG" --format 'Image size: {{.Size}}'
+        run: |
+          docker image ls "$TEST_TAG" --format 'Image size: {{.Size}}'
 
       # Level 1: the image alone. No display, GPU or session bus is passed
       # in: those only warn.
