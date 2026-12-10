@@ -1493,6 +1493,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         }
         final decision = await showExportHistoryDialog(
           context, exporter, record.relativePath, record.contentHash,
+          vaultRoot: vaultRoot,
         );
         if (!mounted || decision.action == ExportHistoryAction.cancel) return;
         if (decision.action == ExportHistoryAction.unavailable) {

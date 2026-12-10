@@ -58,9 +58,49 @@ Future<ExportHistoryDecision> showExportHistoryDialog(
   BuildContext context,
   VaultExporter exporter,
   String relativePath,
-  String contentHash,
-) async {
+  String contentHash, {
+  required String vaultRoot,
+}) async {
   final labels = AppLocalizations.of(context)!;
+  // Existing records contain no destination identity. A matching hash alone
+  // cannot establish that the currently configured vault is the original one.
+  final consent = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(labels.exportHistoryUnboundTitle),
+      content: Text('${labels.exportHistoryUnboundExplanation}\n\n$vaultRoot\n$relativePath'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, 'inspect'),
+          child: Text(labels.exportHistoryInspectVault),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, 'copy'),
+          child: Text(labels.createCopy),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, 'current'),
+          child: Text(labels.exportCurrentFilename),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(labels.cancel),
+        ),
+      ],
+    ),
+  );
+  if (!context.mounted || consent == null) {
+    return (action: ExportHistoryAction.cancel, path: null);
+  }
+  if (consent == 'copy') {
+    return (action: ExportHistoryAction.copy, path: null);
+  }
+  if (consent == 'current') {
+    return (action: ExportHistoryAction.current, path: null);
+  }
+  if (consent != 'inspect') {
+    return (action: ExportHistoryAction.cancel, path: null);
+  }
   var inspection = await exporter.inspectRecordedNote(relativePath, contentHash);
   var searched = false;
   while (context.mounted) {

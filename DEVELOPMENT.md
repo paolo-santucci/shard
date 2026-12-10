@@ -150,3 +150,17 @@ M6-02 / EXP-06: capture the canonical configured vault path before presenting ex
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Next: verify Fedora CI; design persistent local destination IDs with legacy history and backup migration handled conservatively.
+
+
+## Checkpoint: explicit consent for unbound export history (2026-12-10)
+
+Initial HEAD: ad298702d85389fb929c71df25e9b974b6ff8cd8. Fedora run 48420568286, job 148720380129, completed successfully; logs confirm all three full-note goldens, the pinned-vault retarget regression and the Linux release bundle.
+
+M6-02 / EXP-06: existing local history does not identify the original vault. Before inspecting any recorded note or scanning for a matching hash, show the pinned canonical current vault and relative path and require an explicit inspection choice. Cancellation and explicit copy/current-filename choices do not read history; the normal collision safeguards remain in place. Added two widget regressions for cancel and copy without inspection and strengthened existing fixtures to verify that inspection starts only after consent. Added EN/IT labels and documented the interim safeguard in ADR-012. No permanent binding, destination ID, schema change, backup migration or synchronization change is claimed. All records remain unbound until the destination identity migration is implemented. ARB JSON parsed and exact edit anchors checked; local command lookup found no Dart/Flutter executables. New tests and Linux build require Fedora CI.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Next: verify Fedora CI; introduce persistent destination-scoped history and conservative legacy/backup migration in coherent increments.

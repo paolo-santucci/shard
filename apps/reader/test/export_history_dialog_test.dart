@@ -17,11 +17,15 @@ class TestExporter extends VaultExporter {
   TestExporter(this.results) : super(Directory('/unused'));
   final List<RecordedNoteInspection> results;
   int scans = 0;
+  int inspections = 0;
 
   @override
   Future<RecordedNoteInspection> inspectRecordedNote(
     String relativePath, String expectedHash,
-  ) async => missing;
+  ) async {
+    inspections++;
+    return missing;
+  }
 
   @override
   Future<RecordedNoteInspection> findRelocatedNote(
@@ -35,8 +39,9 @@ void main() {
   Future<void> start(
     WidgetTester tester,
     TestExporter exporter,
-    ValueChanged<ExportHistoryDecision> onDecision,
-  ) async {
+    ValueChanged<ExportHistoryDecision> onDecision, {
+    bool inspect = true,
+  }) async {
     await tester.pumpWidget(MaterialApp(
       locale: const Locale('en'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -46,6 +51,7 @@ void main() {
           onPressed: () async {
             onDecision(await showExportHistoryDialog(
               context, exporter, 'Original.md', 'hash',
+              vaultRoot: '/vault',
             ));
           },
           child: const Text('Start'),
@@ -54,7 +60,42 @@ void main() {
     ));
     await tester.tap(find.text('Start'));
     await tester.pumpAndSettle();
+    expect(exporter.inspections, 0);
+    expect(exporter.scans, 0);
+    if (inspect) {
+      await tester.tap(find.text('Inspect this vault'));
+      await tester.pumpAndSettle();
+      expect(exporter.inspections, 1);
+    }
   }
+
+  testWidgets('unbound history can be cancelled without reading the vault',
+      (tester) async {
+    final exporter = TestExporter([]);
+    ExportHistoryDecision? decision;
+    await start(tester, exporter, (value) => decision = value, inspect: false);
+    expect(find.textContaining('/vault'), findsOneWidget);
+    expect(find.textContaining('Original.md'), findsOneWidget);
+    expect(find.text('Open existing'), findsNothing);
+    expect(find.text('Search for matching note'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(decision?.action, ExportHistoryAction.cancel);
+    expect(exporter.inspections, 0);
+    expect(exporter.scans, 0);
+  });
+
+  testWidgets('unbound history allows explicit copy without inspection',
+      (tester) async {
+    final exporter = TestExporter([]);
+    ExportHistoryDecision? decision;
+    await start(tester, exporter, (value) => decision = value, inspect: false);
+    await tester.tap(find.text('Create copy'));
+    await tester.pumpAndSettle();
+    expect(decision?.action, ExportHistoryAction.copy);
+    expect(exporter.inspections, 0);
+    expect(exporter.scans, 0);
+  });
 
   testWidgets('older history selection does not automatically open a note',
       (tester) async {

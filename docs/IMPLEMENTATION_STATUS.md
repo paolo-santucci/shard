@@ -219,3 +219,8 @@ M6-02 / EXP-06: an explicit older-page action makes records beyond the first twe
 ## Operation-scoped vault destination pinning
 
 M6-02 / EXP-06: resolve the configured vault before export choices and reject a different canonical path during history inspection, explicit matching-note search and publication. Recheck destination before collision-open and verify the newly published note by hash before optional launch. Regression fixture exercises a configured symlink retarget to a different vault containing identical note bytes, with no copy or overwrite permitted. Initial Fedora run 48331982771 passed analysis, tests and Linux release build; new CI pending. This is a canonical-path guard, not persistent destination identity, inode validation or a filesystem lock. Legacy history provenance, destination-scoped records and backup migration remain open.
+
+
+## Explicit consent for unbound export history
+
+M6-02 / EXP-06: before inspecting or scanning a vault for an unbound local history record, show the current canonical vault and recorded relative path and require an explicit inspection choice. Cancel and explicit copy/current-filename decisions do not inspect history. Existing collision confirmations remain separate. Added EN/IT labels and widget regressions. Initial Fedora run 48420568286 passed; new CI pending. This safeguard does not establish persisted destination identity or migrate backups; all existing records are still unbound.
