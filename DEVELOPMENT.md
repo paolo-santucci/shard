@@ -177,3 +177,5 @@ M6-02 / EXP-06: persist an opaque random destination ID and canonical root atomi
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Exact edit anchors checked; Dart/Flutter executables unavailable locally. New tests and Fedora build require CI. Next: verify Fedora CI; introduce destination-scoped history rows with conservative legacy and backup migration.
+
+Post-publication tree inspection detected an unintended loss of the executable bit on scripts/backup.py. Restored its original 100755 mode without changing the script bytes. The earlier workflow was running; the corrected HEAD requires its own CI result.
