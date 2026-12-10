@@ -5,7 +5,8 @@ Linux x86-64). It is a development toolchain, not a Shard application
 distribution. It runs as `developer` (UID/GID 1000), with Flutter 3.38.5 and
 its bundled Dart, the exact Flutter commit used by Fedora CI, the Linux engine
 cache, native compiler/build tools, GTK/WebKitGTK, SQLite/FTS5, Secret Service,
-media spike libraries, Xvfb, Git/GitHub CLI, Python, ShellCheck and OpenJDK 25.
+media spike libraries, Xvfb, Vim, Git, GitHub CLI (gh), git-filter-repo,
+ripgrep (rg), Python, ShellCheck and OpenJDK 25.
 Pub dependencies are pre-fetched from workspace manifests. No application
 source, account credentials, Android SDK, proprietary IDE or iOS SDK is baked
 into the image.
@@ -16,7 +17,9 @@ The [Dev Container workflow](../.github/workflows/dev-container.yml) builds on
 changes to the image, SDK version, dependency manifests or bootstrap/check
 scripts on main; it can also be started manually in the Actions tab on main.
 The existing Fedora Linux workflow is independent. The container workflow
-checks native modules, FTS5, non-root execution, the pinned SDK, argument
+checks Vim, gh, Git, git-filter-repo and ripgrep by executing their version
+commands as the developer account. It also checks native modules, FTS5,
+non-root execution, the pinned SDK, argument
 and consent gates, offline Pub resolution, repeated bootstrap, workspace
 analysis/tests and a Linux release build before publishing the same image.
 No real provider accounts or mobile builds/tests are used.

@@ -5,7 +5,7 @@ LABEL org.opencontainers.image.source="https://github.com/paolo-santucci/shard" 
 
 # Match the Fedora CI toolchain and include the existing media spike tools.
 RUN dnf -y install \
-      git gh openssh-clients ca-certificates curl unzip zip tar xz gzip which file \
+      git gh git-filter-repo vim-enhanced openssh-clients ca-certificates curl unzip zip tar xz gzip which file \
       gcc gcc-c++ clang cmake ninja-build make pkgconf-pkg-config libstdc++-devel \
       gtk3-devel glib2-devel libsecret-devel gnome-keyring dbus-daemon dbus-tools \
       sqlite sqlite-devel libcurl-devel openssl openssl-devel jsoncpp-devel \

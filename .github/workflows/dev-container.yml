@@ -44,6 +44,11 @@ jobs:
               test "$(id -u)" != 0
               test "$(uname -m)" = x86_64
               test -x "$JAVA_HOME/bin/javac"
+              vim --version
+              gh --version
+              git --version
+              git filter-repo --version
+              rg --version
               java -version
               javac -version
               test "$(git -C "$FLUTTER_ROOT" rev-parse HEAD)" = f6ff1529fd6d8af5f706051d9251ac9231c83407
