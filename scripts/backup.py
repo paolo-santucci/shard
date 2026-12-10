@@ -15,14 +15,14 @@ import tempfile
 from urllib.parse import urlsplit
 import zipfile
 
-SCHEMA = 4
+SCHEMA = 5
 MAX_DB = 2 * 1024**3
 MAX_JSON = 16 * 1024**2
 MEMBERS = {"manifest.json", "reader.sqlite", "checksums.json"}
 CORE_TABLES = {
     "subscriptions", "feed_entries", "feed_entry_sources", "item_states",
     "article_contents", "local_settings", "export_records", "evicted_entries",
-    "folders", "folder_subscriptions", "article_aliases", "item_search", "item_search_data",
+    "folders", "folder_subscriptions", "article_aliases", "destination_export_records", "item_search", "item_search_data",
     "item_search_idx", "item_search_content", "item_search_docsize",
     "item_search_config",
 }
@@ -70,8 +70,16 @@ def connect(path, readonly=False):
     return con
 
 
+def core_tables(version):
+    if version == 3:
+        return CORE_TABLES - {"article_aliases", "destination_export_records"}
+    if version == 4:
+        return CORE_TABLES - {"destination_export_records"}
+    return CORE_TABLES
+
+
 def schema(con, version=SCHEMA):
-    core = CORE_TABLES if version == SCHEMA else CORE_TABLES - {'article_aliases'}
+    core = core_tables(version)
     rows = con.execute(
         "SELECT type,name,tbl_name,sql FROM sqlite_schema "
         "WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
@@ -91,10 +99,10 @@ def schema(con, version=SCHEMA):
 
 
 def check_db(con, version=SCHEMA):
-    if version not in {3, SCHEMA} or con.execute("PRAGMA user_version").fetchone()[0] != version:
+    if version not in {3, 4, SCHEMA} or con.execute("PRAGMA user_version").fetchone()[0] != version:
         raise ValueError("Unsupported database schema version")
     result = schema(con, version)
-    core = CORE_TABLES if version == SCHEMA else CORE_TABLES - {"article_aliases"}
+    core = core_tables(version)
     if {r[1] for r in result if r[0] == "table"} != core:
         raise ValueError("Incomplete Shard schema")
     if con.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
@@ -191,7 +199,7 @@ def extract_checked(backup, target):
         manifest_bytes = read_small(archive, "manifest.json")
         manifest = json.loads(manifest_bytes)
         checksums = json.loads(read_small(archive, "checksums.json"))
-        if (manifest.get("formatVersion") != 1 or manifest.get("schemaVersion") not in {3, SCHEMA}
+        if (manifest.get("formatVersion") != 1 or manifest.get("schemaVersion") not in {3, 4, SCHEMA}
                 or manifest.get("application") != "Shard"):
             raise ValueError("Incompatible backup manifest")
         if checksums.get("manifest.json") != hashlib.sha256(manifest_bytes).hexdigest():
@@ -213,12 +221,10 @@ def extract_checked(backup, target):
 
 
 def validate_recovered(con, expected, version):
-    """Compare v3 backups against the installed core schema minus the one
-    additive v4 table. Never execute DDL supplied by a backup."""
+    """Compare older backups against the installed schema minus additive
+    tables. Never execute DDL supplied by a backup."""
     actual = check_db(con, version)
-    comparable = expected if version == SCHEMA else [
-        row for row in expected if row[2] != "article_aliases"
-    ]
+    comparable = [row for row in expected if row[2] in core_tables(version)]
     if actual != comparable:
         raise ValueError("Backup schema differs from installed schema")
 
@@ -236,16 +242,18 @@ def restore(db, backup, previous):
                 raise ValueError("Database is busy")
         with contextlib.closing(connect(target)) as recovered:
             validate_recovered(recovered, expected, version)
-            if version == 3:
-                # The installed, validated schema is the source of the DDL.
-                ddl = next(row[3] for row in expected
-                           if row[0] == "table" and row[1] == "article_aliases")
-                recovered.execute(ddl)
-                recovered.execute("PRAGMA user_version=4")
+            if version < SCHEMA:
+                # Add only trusted, application-owned DDL. Existing legacy
+                # history is never promoted into destination-scoped records.
+                for table in sorted(CORE_TABLES - core_tables(version)):
+                    ddl = next(row[3] for row in expected
+                               if row[0] == "table" and row[1] == table)
+                    recovered.execute(ddl)
+                recovered.execute(f"PRAGMA user_version={SCHEMA}")
                 recovered.commit()
                 validate_recovered(recovered, expected, SCHEMA)
             # Rebuild missing derived indexes from trusted application DDL.
-            # Older v3/v4 archives do not need to contain them.
+            # Older archives do not need to contain them.
             for _, ddl in READER_INDEXES.values():
                 recovered.execute(ddl.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1))
             # A restored installation cannot inherit local vault provenance.

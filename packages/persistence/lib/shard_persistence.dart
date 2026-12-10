@@ -96,6 +96,18 @@ class ExportRecords extends Table {
   Set<Column> get primaryKey => {itemId, relativePath};
 }
 
+/// Installation-local export evidence, separated from the legacy unbound
+/// item/path history until the UI can present destination-aware decisions.
+class DestinationExportRecords extends Table {
+  TextColumn get destinationId => text()();
+  TextColumn get itemId => text()();
+  TextColumn get relativePath => text()();
+  TextColumn get contentHash => text()();
+  DateTimeColumn get exportedAt => dateTime()();
+  @override
+  Set<Column> get primaryKey => {destinationId, itemId, relativePath};
+}
+
 class EvictedEntries extends Table {
   TextColumn get itemId => text()();
   DateTimeColumn get evictedAt => dateTime()();
@@ -149,6 +161,7 @@ class FeedWindow {
   ArticleAliases,
   LocalSettings,
   ExportRecords,
+  DestinationExportRecords,
   EvictedEntries,
   Folders,
   FolderSubscriptions,
@@ -162,7 +175,7 @@ class ReaderDatabase extends _$ReaderDatabase {
       ReaderDatabase(NativeDatabase.createInBackground(file));
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -194,6 +207,9 @@ class ReaderDatabase extends _$ReaderDatabase {
       }
       if (from < 4) {
         await m.createTable(articleAliases);
+      }
+      if (from < 5) {
+        await m.createTable(destinationExportRecords);
       }
     },
     beforeOpen: (_) async {
@@ -658,24 +674,48 @@ class ReaderDatabase extends _$ReaderDatabase {
             ..limit(1))
           .getSingleOrNull();
 
-  /// Record a successful publication and remember its canonical destination
-  /// locally. The opaque ID rotates on a root change and is not restored from
-  /// backup. Until history rows carry it, they remain explicitly unbound.
+  /// Read the newest twenty records for the currently registered root only.
+  /// A missing, invalid or rotated registration cannot establish provenance.
+  /// Legacy history is not included; it still requires explicit UI consent.
+  Future<List<DestinationExportRecord>> currentDestinationExports(
+    String id, String canonicalVaultRoot,
+  ) => transaction(() async {
+    final root = await getSetting('local_export_destination_root');
+    final destinationId = await getSetting('local_export_destination_id');
+    if (root != canonicalVaultRoot || destinationId == null ||
+        destinationId.length != 32 ||
+        !RegExp(r'^[0-9a-f]{32}$').hasMatch(destinationId)) {
+      return <DestinationExportRecord>[];
+    }
+    return (select(destinationExportRecords)
+          ..where((t) => t.destinationId.equals(destinationId) & t.itemId.equals(id))
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.exportedAt),
+            (t) => OrderingTerm.asc(t.relativePath),
+          ])
+          ..limit(20))
+        .get();
+  });
+
+  /// Record a successful publication and its canonical destination locally.
+  /// The ID rotates on root change; older scoped rows are never reassigned.
+  /// The legacy projection remains for the existing consent-based UI.
   Future<void> recordExport(String id, String relativePath, String hash, {
     String? canonicalVaultRoot,
   }) =>
       transaction(() async {
+        final exportedAt = DateTime.now().toUtc();
         if (canonicalVaultRoot != null) {
           const rootKey = 'local_export_destination_root';
           const idKey = 'local_export_destination_id';
           final previousRoot = await getSetting(rootKey);
-          final previousId = await getSetting(idKey);
+          var destinationId = await getSetting(idKey);
           if (previousRoot != canonicalVaultRoot ||
-              previousId == null ||
-              previousId.length != 32 ||
-              !RegExp(r'^[0-9a-f]{32}$').hasMatch(previousId)) {
+              destinationId == null ||
+              destinationId.length != 32 ||
+              !RegExp(r'^[0-9a-f]{32}$').hasMatch(destinationId)) {
             final random = Random.secure();
-            final destinationId = List.generate(16, (_) =>
+            destinationId = List.generate(16, (_) =>
                 random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
             // Direct local writes: destination paths and IDs never enter the
             // public sync domain, even if its setting allowlist changes.
@@ -684,11 +724,18 @@ class ReaderDatabase extends _$ReaderDatabase {
             await into(localSettings).insertOnConflictUpdate(
               LocalSettingsCompanion.insert(key: idKey, value: destinationId));
           }
+          await into(destinationExportRecords).insertOnConflictUpdate(
+            DestinationExportRecordsCompanion.insert(
+              destinationId: destinationId, itemId: id,
+              relativePath: relativePath, contentHash: hash,
+              exportedAt: exportedAt,
+            ),
+          );
         }
         await into(exportRecords).insertOnConflictUpdate(
           ExportRecordsCompanion.insert(
             itemId: id, relativePath: relativePath, contentHash: hash,
-            exportedAt: DateTime.now().toUtc(),
+            exportedAt: exportedAt,
           ),
         );
         await (update(itemStates)..where((t) => t.itemId.equals(id))).write(

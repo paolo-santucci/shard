@@ -37,6 +37,8 @@ class BackupTest(unittest.TestCase):
                     con.execute("CREATE TABLE article_aliases(alias_id TEXT PRIMARY KEY,canonical_id TEXT)")
                 elif table == "article_contents":
                     con.execute("CREATE TABLE article_contents(item_id TEXT PRIMARY KEY,canonical_url TEXT)")
+                elif table == "destination_export_records":
+                    con.execute("CREATE TABLE destination_export_records(destination_id TEXT,item_id TEXT,relative_path TEXT,content_hash TEXT,exported_at INTEGER,PRIMARY KEY(destination_id,item_id,relative_path))")
                 else:
                     con.execute("CREATE TABLE " + table + "(id TEXT PRIMARY KEY)")
             con.execute("CREATE VIRTUAL TABLE item_search USING fts5(body)")
@@ -67,6 +69,8 @@ class BackupTest(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(self.db)) as con:
             con.executemany("INSERT INTO local_settings VALUES(?,?)",
                             [(keys[0], "/vault/one"), (keys[1], "old-id")])
+            con.execute("INSERT INTO destination_export_records VALUES(?,?,?,?,?)",
+                        ("old-id", "article:1", "RSS/Note.md", "hash", 1))
             con.commit()
         backup.snapshot(self.db, archive)
         staged = self.root / "archived.sqlite"
@@ -97,6 +101,9 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(con.execute(
                 "SELECT value FROM local_settings WHERE key='vault_path'"
             ).fetchone(), ("original",))
+            self.assertEqual(con.execute(
+                "SELECT destination_id,content_hash FROM destination_export_records"
+            ).fetchall(), [("old-id", "hash")])
 
     def test_existing_backup_is_not_overwritten(self):
         archive = self.root / "backup.zip"
@@ -181,12 +188,13 @@ class BackupTest(unittest.TestCase):
         self.assertFalse((self.root / backup.PENDING).exists())
 
 
-    def test_restore_schema_v3_archive_into_v4(self):
+    def test_restore_schema_v3_archive_into_current(self):
         old = self.root / "old.sqlite"
         with contextlib.closing(sqlite3.connect(self.db)) as src:
             with contextlib.closing(sqlite3.connect(old)) as dest:
                 src.backup(dest)
                 dest.execute("DROP TABLE article_aliases")
+                dest.execute("DROP TABLE destination_export_records")
                 dest.execute("PRAGMA user_version=3")
                 dest.commit()
         manifest = backup.json_bytes({"formatVersion": 1, "schemaVersion": 3,
@@ -204,7 +212,7 @@ class BackupTest(unittest.TestCase):
         with backup.locked_database(self.db):
             backup.restore_pending(self.db)
         with contextlib.closing(sqlite3.connect(self.db)) as con:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (4,))
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (backup.SCHEMA,))
             self.assertIsNotNone(con.execute(
                 "SELECT name FROM sqlite_schema WHERE name='article_aliases'").fetchone())
             self.assertEqual(con.execute(
@@ -213,7 +221,23 @@ class BackupTest(unittest.TestCase):
 
     def test_old_v4_backup_without_indexes_is_restorable(self):
         archive = self.root / "old-v4.zip"
-        backup.snapshot(self.db, archive)
+        old = self.root / "v4.sqlite"
+        with contextlib.closing(sqlite3.connect(self.db)) as src:
+            with contextlib.closing(sqlite3.connect(old)) as dest:
+                src.backup(dest)
+                dest.execute("DROP TABLE destination_export_records")
+                dest.execute("PRAGMA user_version=4")
+                dest.commit()
+        import hashlib
+        manifest = backup.json_bytes({"formatVersion": 1, "schemaVersion": 4,
+                                      "application": "Shard"})
+        with zipfile.ZipFile(archive, "w") as z:
+            z.write(old, "reader.sqlite")
+            z.writestr("manifest.json", manifest)
+            z.writestr("checksums.json", backup.json_bytes({
+                "reader.sqlite": backup.digest(old),
+                "manifest.json": hashlib.sha256(manifest).hexdigest(),
+            }))
         with contextlib.closing(sqlite3.connect(self.db)) as con:
             for _, ddl in backup.READER_INDEXES.values():
                 con.execute(ddl.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1))
@@ -225,6 +249,8 @@ class BackupTest(unittest.TestCase):
                     "SELECT tbl_name,sql FROM sqlite_schema WHERE name=?", (name,)
                 ).fetchone(), (table, ddl))
             backup.check_db(con)
+            self.assertEqual(con.execute(
+                "SELECT count(*) FROM destination_export_records").fetchone(), (0,))
 
     def test_modified_derived_index_is_rejected(self):
         with contextlib.closing(sqlite3.connect(self.db)) as con:

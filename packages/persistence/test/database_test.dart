@@ -39,6 +39,55 @@ void main() {
     expect(await reopened.getSetting('local_export_destination_id'), isNot(original));
   });
 
+  test('scoped exports retain independent same-path records', () async {
+    final db = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.recordExport('article:1', 'RSS/Note.md', 'legacy');
+    expect(await db.currentDestinationExports('article:1', '/vault/one'), isEmpty);
+    await db.recordExport('article:1', 'RSS/Note.md', 'first',
+        canonicalVaultRoot: '/vault/one');
+    final firstId = await db.getSetting('local_export_destination_id');
+    await db.recordExport('article:1', 'RSS/Note.md', 'updated',
+        canonicalVaultRoot: '/vault/one');
+    await db.recordExport('article:2', 'RSS/Note.md', 'other-item',
+        canonicalVaultRoot: '/vault/one');
+    expect((await db.currentDestinationExports('article:1', '/vault/one'))
+        .single.contentHash, 'updated');
+    expect(await db.currentDestinationExports('article:1', '/vault/two'), isEmpty);
+    await db.recordExport('article:1', 'RSS/Note.md', 'second',
+        canonicalVaultRoot: '/vault/two');
+    expect(await db.currentDestinationExports('article:1', '/vault/one'), isEmpty);
+    expect((await db.currentDestinationExports('article:1', '/vault/two'))
+        .single.contentHash, 'second');
+    final records = await db.select(db.destinationExportRecords).get();
+    expect(records.where((row) => row.destinationId == firstId &&
+        row.itemId == 'article:1').single.contentHash, 'updated');
+    expect(records.length, 3);
+    await db.setSetting('local_export_destination_id', '', emitSync: false);
+    expect(await db.currentDestinationExports('article:1', '/vault/two'), isEmpty);
+  });
+
+  test('v4 migration leaves legacy export records unbound', () async {
+    final directory = await Directory.systemTemp.createTemp('shard-export-v4-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/reader.sqlite');
+    final original = ReaderDatabase.open(file);
+    try {
+      await original.recordExport('article:1', 'RSS/Note.md', 'legacy',
+          canonicalVaultRoot: '/vault/one');
+      await original.customStatement('DROP TABLE destination_export_records');
+      await original.customStatement('PRAGMA user_version=4');
+    } finally {
+      await original.close();
+    }
+    final reopened = ReaderDatabase.open(file);
+    addTearDown(reopened.close);
+    expect((await reopened.latestLocalExport('article:1'))?.contentHash, 'legacy');
+    expect(await reopened.currentDestinationExports('article:1', '/vault/one'),
+        isEmpty);
+    expect(await reopened.select(reopened.destinationExportRecords).get(), isEmpty);
+  });
+
   test('missing destination identity is regenerated conservatively', () async {
     final db = ReaderDatabase(NativeDatabase.memory());
     addTearDown(db.close);
