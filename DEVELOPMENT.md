@@ -205,3 +205,8 @@ M6-02 / EXP-06: replace the newest-only scoped history query with twenty-row key
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Next: verify Fedora CI; integrate scoped page selection into the export workflow while preserving unbound consent and separate collision confirmation.
+
+
+## Checkpoint: prebuilt Fedora development container (2026-12-10)
+
+Initial HEAD: a844229188b0e3a02185722ef3e453f284810d99. Fedora run 48495021147, job 148975054783, reported all steps successful. Added a Fedora 44 amd64 image with the pinned Flutter commit, Linux engine and warm Pub cache, native development/media tools, non-root developer, and JDK. GHCR workflow builds and validates the exact image before publishing main tags; existing Fedora CI remains independent. Added Dev Containers configuration, optional interactive checksum-verified local Android SDK bootstrap and argument/consent regression checks, and README-linked operating guide. SYS-02 remains binding: no Android/iOS builds or tests. No SDK licenses, credentials or application source distributed in image. Docker build, runtime tests, GHCR publication and real host GUI behavior are not verified at authoring; the new workflow must provide evidence. Fedora package and Pub resolution are not fully locked. Next: inspect the Dev Container workflow, verify package visibility/pull and host integration.

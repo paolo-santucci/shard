@@ -2,7 +2,11 @@
 
 Local-first, read-only multimedia feed reader. Fedora Linux exploratory prototype; EN/IT interface. Android and iOS are deferred until the Linux prototype is validated.
 
-## Bootstrap
+## Prebuilt development container
+
+Use the [Dev Container guide](docs/DEV_CONTAINER.md) for the prebuilt Fedora/Flutter image on GHCR, VS Code or CLI setup, and optional local Android SDK preparation.
+
+## Native Fedora bootstrap
 
 ```bash
 bash scripts/setup-fedora-dev.sh --flutter-version "$(cat .flutter-version)"

@@ -1,0 +1,13 @@
+# Only dependency manifests and the image recipe enter the build context.
+**
+!.devcontainer/
+!.devcontainer/Dockerfile
+!.flutter-version
+!pubspec.yaml
+!pubspec.lock
+!apps/
+!apps/reader/
+!apps/reader/pubspec.yaml
+!packages/
+!packages/*/
+!packages/*/pubspec.yaml
