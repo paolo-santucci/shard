@@ -1,8 +1,7 @@
-# Only dependency manifests and the image recipe enter the build context.
+# Build context for container/Containerfile is the repository root, but the
+# image only needs the dependency manifests and the container scripts.
+# Everything else (sources, .git, credentials, build output) stays out.
 **
-!.devcontainer/
-.devcontainer/**
-!.devcontainer/Dockerfile
 !.flutter-version
 !pubspec.yaml
 !pubspec.lock
@@ -16,3 +15,8 @@ packages/**
 !packages/*/
 packages/*/**
 !packages/*/pubspec.yaml
+!container/
+container/**
+!container/profile.sh
+!container/bootstrap.sh
+!container/smoke-test.sh

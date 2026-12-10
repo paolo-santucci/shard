@@ -1,0 +1,142 @@
+# syntax=docker/dockerfile:1
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# container/Containerfile — the Shard development image.
+#
+# Published by .github/workflows/container.yml as
+#   ghcr.io/paolo-santucci/shard
+# and documented in CONTAINER.md. It is a development toolchain, not a Shard
+# application distribution.
+#
+# Everything the Fedora Linux prototype needs is installed here:
+#   - Flutter at the tag in .flutter-version, verified against the exact
+#     commit Fedora CI uses, with its Dart and the Linux engine precached
+#   - the native toolchain and libraries of the Linux desktop build: clang,
+#     CMake, Ninja, GTK 3, WebKitGTK 4.1, libsecret and gnome-keyring,
+#     SQLite with FTS5, libcurl, OpenSSL, jsoncpp, Mesa
+#   - the media spike libraries: mpv and GStreamer
+#   - Xvfb and D-Bus for headless widget tests, wayland-info
+#   - a pub cache seed for the workspace manifests, copied into the user's
+#     home by shard-bootstrap
+#   - git, git-filter-repo, gh, vim, ripgrep, shellcheck, jq, python3
+#   - a non-root user `dev` (uid/gid 1000), without sudo
+#
+# NOT here: application sources, credentials, an IDE, and anything mobile
+# (no Android or iOS builds until the Linux prototype is complete; see
+# AGENTS.md).
+#
+# Build context is the REPOSITORY ROOT; .dockerignore lets only the
+# manifests and the container scripts through. BuildKit (docker buildx) or
+# Buildah/Podman with RUN bind mounts is required:
+#   podman build -f container/Containerfile -t shard .
+
+FROM docker.io/library/fedora:44
+
+# The commit the .flutter-version tag must resolve to. Keep it in step with
+# .github/workflows/linux.yml.
+ARG FLUTTER_COMMIT=f6ff1529fd6d8af5f706051d9251ac9231c83407
+ARG USERNAME=dev
+ARG USER_UID=1000
+ARG USER_GID=1000
+
+LABEL org.opencontainers.image.title="shard" \
+      org.opencontainers.image.description="Shard Fedora Linux development environment (toolchain only, no application)" \
+      org.opencontainers.image.source="https://github.com/paolo-santucci/shard" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    TZ=Etc/UTC
+
+# ---------------------------------------------------------------------------
+# System packages, the same set as Fedora CI (linux.yml) and
+# scripts/setup-fedora-dev.sh, plus the developer tools.
+#   tools:    git, gh, git-filter-repo, vim, ripgrep and what the scripts use
+#   build:    the Flutter Linux desktop toolchain and native libraries
+#   media:    WebKitGTK, mpv, GStreamer (the media spikes)
+#   headless: Xvfb, D-Bus, gnome-keyring (Secret Service for libsecret)
+# ---------------------------------------------------------------------------
+RUN dnf -y install \
+        bash-completion ca-certificates curl file findutils gh git git-filter-repo \
+        gzip jq less openssh-clients procps-ng python3 python3-pip ripgrep \
+        shadow-utils ShellCheck tar unzip vim-enhanced which xz zip \
+        clang cmake gcc gcc-c++ libstdc++-devel make ninja-build pkgconf-pkg-config \
+        glib2-devel gtk3-devel jsoncpp-devel libcurl-devel libsecret-devel \
+        openssl openssl-devel sqlite sqlite-devel \
+        libglvnd-devel mesa-dri-drivers mesa-libEGL mesa-libEGL-devel mesa-libGL \
+        mesa-libGL-devel mesa-libGLU egl-utils glx-utils \
+        dbus-daemon dbus-tools gnome-keyring xdg-utils \
+        xorg-x11-server-Xvfb xorg-x11-xauth wayland-utils dejavu-sans-fonts fontconfig \
+        webkit2gtk4.1-devel mpv mpv-libs mpv-devel \
+        gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good \
+        gstreamer1-plugins-bad-free gstreamer1-plugin-libav gstreamer1-plugins-good-gtk \
+ && dnf clean all \
+ && rm -rf /var/cache/dnf /var/cache/libdnf5
+
+# ---------------------------------------------------------------------------
+# Non-root user. No sudo: root work goes through `podman exec --user root` or
+# `airtight-box --root-run`, never through the development user. Flutter, the
+# pub seed and /workspace are created for `dev`, so the layers below are
+# written by `dev` directly. /etc/gitconfig marks the Flutter checkout safe
+# for any uid: the flutter tool runs git in it.
+# ---------------------------------------------------------------------------
+RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
+ && useradd --uid "${USER_UID}" --gid "${USER_GID}" --create-home --shell /bin/bash "${USERNAME}" \
+ && install -d -o "${USER_UID}" -g "${USER_GID}" -m 0755 /opt/flutter /opt/pub-cache-seed /workspace \
+ && git config --system --add safe.directory /opt/flutter
+
+ENV FLUTTER_ROOT=/opt/flutter \
+    SHARD_FLUTTER_COMMIT=${FLUTTER_COMMIT} \
+    FLUTTER_SUPPRESS_ANALYTICS=true \
+    DART_SUPPRESS_ANALYTICS=true
+ENV PATH=/opt/flutter/bin:/opt/flutter/bin/cache/dart-sdk/bin:${PATH}
+
+# ---------------------------------------------------------------------------
+# The same environment for shells that do not inherit the ENV above (su -,
+# SSH, terminal integrations). Fedora's /etc/bashrc also reads profile.d for
+# interactive non-login shells.
+# ---------------------------------------------------------------------------
+COPY container/profile.sh /etc/profile.d/10-shard.sh
+RUN chmod 0644 /etc/profile.d/10-shard.sh
+
+USER ${USERNAME}
+
+# ---------------------------------------------------------------------------
+# Flutter: the tag in .flutter-version, refused unless it is the commit CI
+# verified. Analytics off, Linux desktop on, Linux engine precached. Flutter
+# keeps these settings in the user's home, so shard-bootstrap repeats them.
+# ---------------------------------------------------------------------------
+COPY --chown=${USER_UID}:${USER_GID} .flutter-version /tmp/shard-flutter-version
+RUN git clone --quiet --depth 1 --branch "$(cat /tmp/shard-flutter-version)" \
+        https://github.com/flutter/flutter.git /opt/flutter \
+ && test "$(git -C /opt/flutter rev-parse HEAD)" = "${FLUTTER_COMMIT}" \
+ && flutter config --no-analytics --no-cli-animations --enable-linux-desktop \
+ && dart --disable-analytics \
+ && flutter precache --linux \
+ && flutter --version \
+ && rm /tmp/shard-flutter-version
+
+# ---------------------------------------------------------------------------
+# Pub cache seed from the workspace manifests only (no sources, no .git).
+# shard-bootstrap copies it into ~/.pub-cache, which persists with
+# airtight-box or a home volume.
+# ---------------------------------------------------------------------------
+RUN --mount=type=bind,source=.,target=/tmp/shard-manifests,ro \
+    set -eu; \
+    scratch=$(mktemp -d); \
+    cd /tmp/shard-manifests; \
+    test ! -e apps/reader/lib && test ! -e .git; \
+    cp --parents pubspec.* apps/reader/pubspec.yaml packages/*/pubspec.yaml "$scratch/"; \
+    cd "$scratch/apps/reader"; \
+    PUB_CACHE=/opt/pub-cache-seed flutter pub get; \
+    cd /; \
+    rm -rf "$scratch"
+
+# Helper scripts last: editing them does not rebuild the layers above.
+#   shard-bootstrap    per-user, per-checkout set-up
+#   shard-smoke-test   environment health checks
+COPY container/bootstrap.sh  /usr/local/bin/shard-bootstrap
+COPY container/smoke-test.sh /usr/local/bin/shard-smoke-test
+
+WORKDIR /workspace
+CMD ["bash", "-l"]

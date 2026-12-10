@@ -2,9 +2,18 @@
 
 Local-first, read-only multimedia feed reader. Fedora Linux exploratory prototype; EN/IT interface. Android and iOS are deferred until the Linux prototype is validated.
 
-## Prebuilt development container
+## Development container
 
-Use the [Dev Container guide](docs/DEV_CONTAINER.md) for the prebuilt Fedora/Flutter image on GHCR, VS Code or CLI setup, and optional local Android SDK preparation.
+A private Fedora 44 image, `ghcr.io/paolo-santucci/shard`, has the whole Linux toolchain: Flutter at the commit CI verifies, the GTK/WebKitGTK/SQLite/media libraries, Xvfb, `git`, `gh`, `git-filter-repo`, `vim` and `ripgrep`. It runs with rootless Podman (SELinux on), [airtight-box](https://github.com/paolo-santucci/airtight-box) or Docker, without an IDE:
+
+```bash
+podman run -it --rm --userns=keep-id:uid=1000,gid=1000 \
+    -v "$PWD":/workspace:Z -v shard-home:/home/dev \
+    ghcr.io/paolo-santucci/shard:latest
+shard-bootstrap
+```
+
+`shard-bootstrap` sets up git, GitHub CLI, caches and the checkout; `shard-smoke-test` checks the environment. Registry login, Podman and airtight-box options, the smoke-test levels, desktop UI and secure storage: **[CONTAINER.md](CONTAINER.md)**.
 
 ## Native Fedora bootstrap
 
