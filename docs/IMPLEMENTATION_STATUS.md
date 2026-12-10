@@ -224,3 +224,7 @@ M6-02 / EXP-06: resolve the configured vault before export choices and reject a 
 ## Explicit consent for unbound export history
 
 M6-02 / EXP-06: before inspecting or scanning a vault for an unbound local history record, show the current canonical vault and recorded relative path and require an explicit inspection choice. Cancel and explicit copy/current-filename decisions do not inspect history. Existing collision confirmations remain separate. Added EN/IT labels and widget regressions. Initial Fedora run 48420568286 passed; new CI pending. This safeguard does not establish persisted destination identity or migrate backups; all existing records are still unbound.
+
+## Local export destination registration
+
+M6-02 / EXP-06: successful vault publication now records the active canonical destination and random local identifier in the same database transaction as export history. The identifier survives reopening, rotates when the canonical root changes and is repaired when missing/invalid. Direct local settings writes never emit sync events; backup snapshots exclude these keys and restore explicitly deletes them. Added database and backup regression fixtures. Initial Fedora run 48477921056 passed including all three goldens and the consent tests; new CI pending. No destination-scoped history rows, schema change, vault marker, or proof of directory identity yet. The explicit unbound inspection safeguard remains active.

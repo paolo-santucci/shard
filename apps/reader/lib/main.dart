@@ -1539,7 +1539,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           attachmentFolder: attachmentFolder, authorizedImages: authorizedImages,
           policy: policy == 'copy' ? ExistingNotePolicy.copy : ExistingNotePolicy.overwrite);
       }
-      await db.recordExport(entry.id, result.relativePath, result.sha256);
+      await db.recordExport(entry.id, result.relativePath, result.sha256,
+        canonicalVaultRoot: vaultRoot);
       await db.setSetting('notes:' + source.name, includeNotes.toString());
       await db.setSetting('export_open_after', openAfter.toString());
       if (mounted) _message(labels.exportSuccess);

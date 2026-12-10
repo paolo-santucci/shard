@@ -61,6 +61,43 @@ class BackupTest(unittest.TestCase):
             self.assertIsNone(con.execute(
                 "SELECT name FROM sqlite_schema WHERE name='sync_identity'").fetchone())
 
+    def test_export_destination_identity_is_not_restored(self):
+        archive = self.root / "backup.zip"
+        keys = ("local_export_destination_root", "local_export_destination_id")
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            con.executemany("INSERT INTO local_settings VALUES(?,?)",
+                            [(keys[0], "/vault/one"), (keys[1], "old-id")])
+            con.commit()
+        backup.snapshot(self.db, archive)
+        staged = self.root / "archived.sqlite"
+        backup.extract_checked(archive, staged)
+        with contextlib.closing(sqlite3.connect(staged)) as con:
+            self.assertEqual(con.execute(
+                "SELECT key FROM local_settings WHERE key IN (?,?)", keys
+            ).fetchall(), [])
+            # Simulate an archive produced by a version retaining these keys.
+            con.executemany("INSERT INTO local_settings VALUES(?,?)",
+                            [(keys[0], "/vault/one"), (keys[1], "old-id")])
+            con.commit()
+        import hashlib
+        legacy = self.root / "with-destination.zip"
+        with zipfile.ZipFile(archive) as source, zipfile.ZipFile(legacy, "w") as target:
+            manifest = source.read("manifest.json")
+            target.writestr("manifest.json", manifest)
+            target.write(staged, "reader.sqlite")
+            target.writestr("checksums.json", backup.json_bytes({
+                "reader.sqlite": backup.digest(staged),
+                "manifest.json": hashlib.sha256(manifest).hexdigest(),
+            }))
+        backup.restore(self.db, legacy, self.root / "previous.zip")
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            self.assertEqual(con.execute(
+                "SELECT key FROM local_settings WHERE key IN (?,?)", keys
+            ).fetchall(), [])
+            self.assertEqual(con.execute(
+                "SELECT value FROM local_settings WHERE key='vault_path'"
+            ).fetchone(), ("original",))
+
     def test_existing_backup_is_not_overwritten(self):
         archive = self.root / "backup.zip"
         archive.write_text("existing")

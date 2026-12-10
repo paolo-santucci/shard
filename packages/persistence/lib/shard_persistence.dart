@@ -658,8 +658,33 @@ class ReaderDatabase extends _$ReaderDatabase {
             ..limit(1))
           .getSingleOrNull();
 
-  Future<void> recordExport(String id, String relativePath, String hash) =>
+  /// Record a successful publication and remember its canonical destination
+  /// locally. The opaque ID rotates on a root change and is not restored from
+  /// backup. Until history rows carry it, they remain explicitly unbound.
+  Future<void> recordExport(String id, String relativePath, String hash, {
+    String? canonicalVaultRoot,
+  }) =>
       transaction(() async {
+        if (canonicalVaultRoot != null) {
+          const rootKey = 'local_export_destination_root';
+          const idKey = 'local_export_destination_id';
+          final previousRoot = await getSetting(rootKey);
+          final previousId = await getSetting(idKey);
+          if (previousRoot != canonicalVaultRoot ||
+              previousId == null ||
+              previousId.length != 32 ||
+              !RegExp(r'^[0-9a-f]{32}$').hasMatch(previousId)) {
+            final random = Random.secure();
+            final destinationId = List.generate(16, (_) =>
+                random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+            // Direct local writes: destination paths and IDs never enter the
+            // public sync domain, even if its setting allowlist changes.
+            await into(localSettings).insertOnConflictUpdate(
+              LocalSettingsCompanion.insert(key: rootKey, value: canonicalVaultRoot));
+            await into(localSettings).insertOnConflictUpdate(
+              LocalSettingsCompanion.insert(key: idKey, value: destinationId));
+          }
+        }
         await into(exportRecords).insertOnConflictUpdate(
           ExportRecordsCompanion.insert(
             itemId: id, relativePath: relativePath, contentHash: hash,

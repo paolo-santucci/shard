@@ -248,6 +248,13 @@ def restore(db, backup, previous):
             # Older v3/v4 archives do not need to contain them.
             for _, ddl in READER_INDEXES.values():
                 recovered.execute(ddl.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1))
+            # A restored installation cannot inherit local vault provenance.
+            # Older archives may contain these keys even though new snapshots
+            # exclude them from the settings allowlist.
+            recovered.execute(
+                "DELETE FROM local_settings WHERE key IN (?,?)",
+                ("local_export_destination_root", "local_export_destination_id"),
+            )
             # Archive retains the original journal for manual recovery. Never
             # activate the restored writer or replay its old sequence numbers.
             for table in sorted(SYNC_TABLES):

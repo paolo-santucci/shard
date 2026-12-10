@@ -5,6 +5,50 @@ import 'package:shard_persistence/shard_persistence.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('successful exports remember a local destination until its root changes',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('shard-destination-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/reader.sqlite');
+    final first = ReaderDatabase.open(file);
+    String? original;
+    try {
+      await first.recordExport('article:1', 'RSS/Note.md', 'hash');
+      expect(await first.getSetting('local_export_destination_id'), isNull);
+      await first.recordExport('article:1', 'RSS/Note.md', 'hash',
+          canonicalVaultRoot: '/vault/one');
+      original = await first.getSetting('local_export_destination_id');
+      expect(original, matches(RegExp(r'^[0-9a-f]{32}$')));
+      expect(await first.getSetting('local_export_destination_root'), '/vault/one');
+    } finally {
+      await first.close();
+    }
+    final reopened = ReaderDatabase.open(file);
+    addTearDown(reopened.close);
+    await reopened.recordExport('article:2', 'RSS/Other.md', 'hash',
+        canonicalVaultRoot: '/vault/one');
+    expect(await reopened.getSetting('local_export_destination_id'), original);
+    await reopened.recordExport('article:2', 'RSS/Other.md', 'hash',
+        canonicalVaultRoot: '/vault/two');
+    final changed = await reopened.getSetting('local_export_destination_id');
+    expect(changed, matches(RegExp(r'^[0-9a-f]{32}$')));
+    expect(changed, isNot(original));
+    expect(await reopened.getSetting('local_export_destination_root'), '/vault/two');
+    await reopened.recordExport('article:2', 'RSS/Other.md', 'hash',
+        canonicalVaultRoot: '/vault/one');
+    expect(await reopened.getSetting('local_export_destination_id'), isNot(original));
+  });
+
+  test('missing destination identity is regenerated conservatively', () async {
+    final db = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.setSetting('local_export_destination_root', '/vault/one',
+        emitSync: false);
+    await db.recordExport('article:1', 'RSS/Note.md', 'hash',
+        canonicalVaultRoot: '/vault/one');
+    expect(await db.getSetting('local_export_destination_id'),
+        matches(RegExp(r'^[0-9a-f]{32}$')));
+  });
   test('latest local export is item-scoped and deterministically ordered',
       () async {
     final db = ReaderDatabase(NativeDatabase.memory());

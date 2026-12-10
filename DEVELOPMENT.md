@@ -164,3 +164,16 @@ M6-02 / EXP-06: existing local history does not identify the original vault. Bef
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Next: verify Fedora CI; introduce persistent destination-scoped history and conservative legacy/backup migration in coherent increments.
+
+## Checkpoint: local export destination registration (2026-12-10)
+
+Initial HEAD: 3f2be042ca93638e5745cc483a54fe62d297dc2e. Fedora run 48477921056, job 148917964894, completed successfully. Actual logs confirm static analysis, all three full-note goldens, unbound-history consent tests and Linux release build.
+
+M6-02 / EXP-06: persist an opaque random destination ID and canonical root atomically with successful export history; reuse on the same root, rotate on root changes or invalid/missing identity. No synchronization of the settings, no vault marker, no migration of history rows. New snapshots omit identity and restore explicitly discards it even if present in a legacy archive. Added persistence/reopen/rotation and restore regression fixtures. History remains unbound; existing consent and collision safeguards are unchanged.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Exact edit anchors checked; Dart/Flutter executables unavailable locally. New tests and Fedora build require CI. Next: verify Fedora CI; introduce destination-scoped history rows with conservative legacy and backup migration.
