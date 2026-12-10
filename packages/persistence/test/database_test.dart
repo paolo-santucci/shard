@@ -43,7 +43,7 @@ void main() {
     final db = ReaderDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     await db.recordExport('article:1', 'RSS/Note.md', 'legacy');
-    expect(await db.currentDestinationExports('article:1', '/vault/one'), isEmpty);
+    expect((await db.currentDestinationExports('article:1', '/vault/one')).records, isEmpty);
     await db.recordExport('article:1', 'RSS/Note.md', 'first',
         canonicalVaultRoot: '/vault/one');
     final firstId = await db.getSetting('local_export_destination_id');
@@ -52,19 +52,82 @@ void main() {
     await db.recordExport('article:2', 'RSS/Note.md', 'other-item',
         canonicalVaultRoot: '/vault/one');
     expect((await db.currentDestinationExports('article:1', '/vault/one'))
-        .single.contentHash, 'updated');
-    expect(await db.currentDestinationExports('article:1', '/vault/two'), isEmpty);
+        .records.single.contentHash, 'updated');
+    expect((await db.currentDestinationExports('article:1', '/vault/two')).records, isEmpty);
     await db.recordExport('article:1', 'RSS/Note.md', 'second',
         canonicalVaultRoot: '/vault/two');
-    expect(await db.currentDestinationExports('article:1', '/vault/one'), isEmpty);
+    expect((await db.currentDestinationExports('article:1', '/vault/one')).records, isEmpty);
     expect((await db.currentDestinationExports('article:1', '/vault/two'))
-        .single.contentHash, 'second');
+        .records.single.contentHash, 'second');
     final records = await db.select(db.destinationExportRecords).get();
     expect(records.where((row) => row.destinationId == firstId &&
         row.itemId == 'article:1').single.contentHash, 'updated');
     expect(records.length, 3);
     await db.setSetting('local_export_destination_id', '', emitSync: false);
-    expect(await db.currentDestinationExports('article:1', '/vault/two'), isEmpty);
+    expect((await db.currentDestinationExports('article:1', '/vault/two')).records, isEmpty);
+  });
+
+  test('destination history pages preserve scope, ordering and cursor identity',
+      () async {
+    final db = ReaderDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    const root = '/vault/one';
+    const item = 'article:1';
+    const scope = '0123456789abcdef0123456789abcdef';
+    await db.setSetting('local_export_destination_root', root, emitSync: false);
+    await db.setSetting('local_export_destination_id', scope, emitSync: false);
+    for (var index = 0; index < 23; index++) {
+      await db.into(db.destinationExportRecords).insert(
+        DestinationExportRecordsCompanion.insert(
+          destinationId: scope,
+          itemId: item,
+          relativePath: 'RSS/Note ${index.toString().padLeft(2, '0')}.md',
+          contentHash: 'hash-$index',
+          exportedAt: DateTime.utc(2026, 12, 2),
+        ),
+      );
+    }
+    await db.into(db.destinationExportRecords).insert(
+      DestinationExportRecordsCompanion.insert(
+        destinationId: scope,
+        itemId: item,
+        relativePath: 'RSS/Older.md',
+        contentHash: 'older',
+        exportedAt: DateTime.utc(2026, 12, 1),
+      ),
+    );
+    await db.recordExport('article:2', 'RSS/Other.md', 'other',
+        canonicalVaultRoot: root);
+    final first = await db.currentDestinationExports(item, root);
+    expect(first.records.map((r) => r.contentHash),
+        List.generate(20, (index) => 'hash-$index'));
+    expect(first.hasOlder, isTrue);
+    final second = await db.currentDestinationExports(item, root,
+        after: first.records.last);
+    expect(second.records.map((r) => r.contentHash),
+        ['hash-20', 'hash-21', 'hash-22', 'older']);
+    expect(second.hasOlder, isFalse);
+    final exhausted = await db.currentDestinationExports(item, root,
+        after: second.records.last);
+    expect(exhausted.records, isEmpty);
+    expect(exhausted.hasOlder, isFalse);
+    final other = await db.currentDestinationExports('article:2', root);
+    expect(other.records.single.contentHash, 'other');
+    expect((await db.currentDestinationExports(item, root,
+        after: other.records.single)).records, isEmpty);
+    expect((await db.currentDestinationExports(item, '/vault/two',
+        after: first.records.last)).records, isEmpty);
+    // Rotating the registration, even back to the same root, invalidates a
+    // previously displayed cursor. New history is independently reachable.
+    await db.recordExport(item, 'RSS/Other vault.md', 'different',
+        canonicalVaultRoot: '/vault/two');
+    await db.recordExport(item, 'RSS/New.md', 'new', canonicalVaultRoot: root);
+    final stale = await db.currentDestinationExports(item, root,
+        after: first.records.last);
+    expect(stale.records, isEmpty);
+    expect(stale.hasOlder, isFalse);
+    expect((await db.currentDestinationExports(item, root))
+        .records.single.contentHash, 'new');
   });
 
   test('v4 migration leaves legacy export records unbound', () async {
@@ -83,7 +146,7 @@ void main() {
     final reopened = ReaderDatabase.open(file);
     addTearDown(reopened.close);
     expect((await reopened.latestLocalExport('article:1'))?.contentHash, 'legacy');
-    expect(await reopened.currentDestinationExports('article:1', '/vault/one'),
+    expect((await reopened.currentDestinationExports('article:1', '/vault/one')).records,
         isEmpty);
     expect(await reopened.select(reopened.destinationExportRecords).get(), isEmpty);
   });

@@ -192,3 +192,16 @@ M6-02 / EXP-06: introduce additive schema v5 destination/item/path-keyed local e
 | M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
 
 Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Next: verify Fedora CI; integrate scoped keyset paging and explicit destination-aware history selection, preserving legacy consent and collision safeguards.
+
+## Checkpoint: destination-scoped history pagination (2026-12-10)
+
+Initial HEAD: 36d775c7f31f41d9da5ca8afdf1d9964453aa828. Fedora run 48492708801, job 148967291847, completed successfully. Actual logs confirm static analysis, all three full-note goldens, scoped export persistence and v4 migration tests, and Linux release build. The synthetic 100k benchmark and license evidence steps also succeeded.
+
+M6-02 / EXP-06: replace the newest-only scoped history query with twenty-row keyset pages and one lookahead. Validate cursor item and destination ID inside the same transaction as the active registration lookup; reject stale cursors after rotation even back to the same root. Added a deterministic regression for timestamp ties, older dates, exhaustion, item/root isolation and rotation. Existing scoped persistence tests updated for the page result. Legacy UI and explicit consent remain unchanged; no schema, backup or remote event change. No local Dart/Flutter test execution in this connector-only session; exact edit anchors checked, Fedora CI required.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points; whole-task acceptance audit remains outstanding. Next: verify Fedora CI; integrate scoped page selection into the export workflow while preserving unbound consent and separate collision confirmation.

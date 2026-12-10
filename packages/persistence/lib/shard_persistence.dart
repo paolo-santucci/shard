@@ -674,27 +674,41 @@ class ReaderDatabase extends _$ReaderDatabase {
             ..limit(1))
           .getSingleOrNull();
 
-  /// Read the newest twenty records for the currently registered root only.
-  /// A missing, invalid or rotated registration cannot establish provenance.
-  /// Legacy history is not included; it still requires explicit UI consent.
-  Future<List<DestinationExportRecord>> currentDestinationExports(
-    String id, String canonicalVaultRoot,
+  /// Read one page for the currently registered root and item only.
+  /// The last visible row is the cursor; reject a cursor from another item
+  /// or registration, including after rotating back to the same root.
+  /// One lookahead row detects older history without a separate count.
+  /// Pages are live, not a snapshot. Legacy history remains unbound.
+  Future<({List<DestinationExportRecord> records, bool hasOlder})>
+      currentDestinationExports(
+    String id, String canonicalVaultRoot, {DestinationExportRecord? after}
   ) => transaction(() async {
     final root = await getSetting('local_export_destination_root');
     final destinationId = await getSetting('local_export_destination_id');
     if (root != canonicalVaultRoot || destinationId == null ||
         destinationId.length != 32 ||
-        !RegExp(r'^[0-9a-f]{32}$').hasMatch(destinationId)) {
-      return <DestinationExportRecord>[];
+        !RegExp(r'^[0-9a-f]{32}$').hasMatch(destinationId) ||
+        (after != null &&
+            (after.destinationId != destinationId || after.itemId != id))) {
+      return (records: <DestinationExportRecord>[], hasOlder: false);
     }
-    return (select(destinationExportRecords)
-          ..where((t) => t.destinationId.equals(destinationId) & t.itemId.equals(id))
+    final rows = await (select(destinationExportRecords)
+          ..where((t) {
+            final scoped =
+                t.destinationId.equals(destinationId) & t.itemId.equals(id);
+            if (after == null) return scoped;
+            return scoped &
+                (t.exportedAt.isSmallerThanValue(after.exportedAt) |
+                    (t.exportedAt.equals(after.exportedAt) &
+                        t.relativePath.isBiggerThanValue(after.relativePath)));
+          })
           ..orderBy([
             (t) => OrderingTerm.desc(t.exportedAt),
             (t) => OrderingTerm.asc(t.relativePath),
           ])
-          ..limit(20))
+          ..limit(21))
         .get();
+    return (records: rows.take(20).toList(), hasOlder: rows.length > 20);
   });
 
   /// Record a successful publication and its canonical destination locally.

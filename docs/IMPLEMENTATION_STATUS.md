@@ -228,3 +228,7 @@ M6-02 / EXP-06: before inspecting or scanning a vault for an unbound local histo
 ## Local export destination registration
 
 M6-02 / EXP-06: successful vault publication now records the active canonical destination and random local identifier in the same database transaction as export history. The identifier survives reopening, rotates when the canonical root changes and is repaired when missing/invalid. Direct local settings writes never emit sync events; backup snapshots exclude these keys and restore explicitly deletes them. Added database and backup regression fixtures. Initial Fedora run 48477921056 passed including all three goldens and the consent tests; new CI pending. No destination-scoped history rows, schema change, vault marker, or proof of directory identity yet. The explicit unbound inspection safeguard remains active.
+
+## Destination-scoped history pagination
+
+M6-02 / EXP-06: schema-v5 history now has item/destination-bound keyset pages with twenty visible rows and one lookahead. Stale or foreign cursors return no results; the active registration and query share a transaction. Regression coverage exercises timestamp ties, older dates, exhaustion, item/root isolation and rotation back to the same root. The prior Fedora run 48492708801 passed, including scoped history and v4 migration tests. New CI pending at authoring; the UI still uses the legacy projection and explicit consent. No schema, backup or remote event change.
