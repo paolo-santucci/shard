@@ -5,7 +5,7 @@ Linux x86-64). It is a development toolchain, not a Shard application
 distribution. It runs as `developer` (UID/GID 1000), with Flutter 3.38.5 and
 its bundled Dart, the exact Flutter commit used by Fedora CI, the Linux engine
 cache, native compiler/build tools, GTK/WebKitGTK, SQLite/FTS5, Secret Service,
-media spike libraries, Xvfb, Git/GitHub CLI, Python, ShellCheck and OpenJDK 21.
+media spike libraries, Xvfb, Git/GitHub CLI, Python, ShellCheck and OpenJDK 25.
 Pub dependencies are pre-fetched from workspace manifests. No application
 source, account credentials, Android SDK, proprietary IDE or iOS SDK is baked
 into the image.
@@ -154,7 +154,10 @@ WebKit and keyring behavior remain runtime acceptance tests.
 Android/iOS builds and tests remain out of scope until the Linux prototype
 has been validated. Android preparation is available only on explicit
 request in an interactive terminal; it is not part of post-create or CI.
-The open-source JDK is included, but Google's command-line tools and SDK
+Fedora 44's OpenJDK 25 is included; its compatibility with future Android
+Gradle and SDK versions is not yet validated. If required, use a separately
+installed compatible JDK by setting JAVA_HOME before optional SDK setup.
+Google's command-line tools and SDK
 packages are not redistributed. Read and accept the applicable licenses
 yourself if you agree. No license acceptance is scripted.
 

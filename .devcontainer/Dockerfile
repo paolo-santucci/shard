@@ -15,7 +15,7 @@ RUN dnf -y install \
       webkit2gtk4.1-devel mpv mpv-libs mpv-devel \
       gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good \
       gstreamer1-plugins-bad-free gstreamer1-plugin-libav gstreamer1-plugins-good-gtk \
-      java-21-openjdk-devel shadow-utils procps-ng sudo \
+      java-25-openjdk-devel shadow-utils procps-ng sudo \
     && dnf clean all \
     && rm -rf /var/cache/dnf /var/cache/libdnf5 \
     && useradd --uid 1000 --create-home --shell /bin/bash developer \
@@ -25,7 +25,7 @@ ENV HOME=/home/developer \
     FLUTTER_ROOT=/home/developer/flutter \
     PUB_CACHE=/home/developer/.pub-cache \
     FLUTTER_SUPPRESS_ANALYTICS=true \
-    JAVA_HOME=/usr/lib/jvm/java-21-openjdk \
+    JAVA_HOME=/usr/lib/jvm/java-25-openjdk \
     ANDROID_HOME=/home/developer/.local/share/shard-dev/android-sdk
 ENV PATH="${FLUTTER_ROOT}/bin:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${JAVA_HOME}/bin:${PATH}"
 
@@ -43,7 +43,9 @@ RUN git clone --depth 1 --branch "$(cat /tmp/shard-flutter-version)" https://git
 RUN --mount=type=bind,source=.,target=/tmp/shard-manifests,ro \
     set -eu; \
     scratch=$(mktemp -d); \
-    cp -R /tmp/shard-manifests/pubspec.* /tmp/shard-manifests/apps /tmp/shard-manifests/packages "$scratch/"; \
+    cd /tmp/shard-manifests; \
+    test ! -e apps/reader/lib && test ! -e .git; \
+    cp --parents pubspec.* apps/reader/pubspec.yaml packages/*/pubspec.yaml "$scratch/"; \
     cd "$scratch/apps/reader"; \
     flutter pub get; \
     cd "$HOME"; \
