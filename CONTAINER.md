@@ -86,9 +86,10 @@ cd ~/shard
 bash scripts/check.sh
 ```
 
-- **Home:** `/home/shard` inside the container, `~/airtight-home/shard` on
-  the host. With `--home-mode shared` you can open the checkout from the host
-  as your own files. The image's `dev` account becomes `hal9000`.
+- **Home:** `/home/shard` inside the container, `~/airtight-home/shard` on the
+  host. With `--home-mode shared` you can open the checkout from the host as
+  your own files. The image's `dev` account is renamed after the box
+  (`shard`), like its home.
 - **GUI:** `--gui wayland` lets `flutter run -d linux` open the reader on your
   desktop. It needs the airtight-box SELinux domain, installed once (see the
   airtight-box README). Without it, use `--gui none`: builds and tests run
