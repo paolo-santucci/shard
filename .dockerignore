@@ -1,6 +1,7 @@
 # Build context for container/Containerfile is the repository root, but the
-# image only needs the dependency manifests and the container scripts.
-# Everything else (sources, .git, credentials, build output) stays out.
+# image only needs the dependency manifests, the container scripts and the
+# common parts from the container/common submodule. Everything else
+# (sources, .git, credentials, build output) stays out.
 **
 !.flutter-version
 !pubspec.yaml
@@ -17,6 +18,15 @@ packages/*/**
 !packages/*/pubspec.yaml
 !container/
 container/**
+!container/Containerfile
 !container/profile.sh
 !container/bootstrap.sh
 !container/smoke-test.sh
+!container/common/
+container/common/**
+!container/common/install/
+!container/common/install/**
+!container/common/lib/
+!container/common/lib/**
+!container/common/stacks/
+!container/common/stacks/**

@@ -13,6 +13,10 @@ name: Container image
 # test the image but never push it. The package stays private, like the
 # repository.
 #
+# The common parts come from the container/common submodule
+# (paolo-santucci/common-container); Dependabot updates it with a pull request,
+# which this workflow tests like any other change.
+#
 # This workflow verifies the ENVIRONMENT; linux.yml verifies the code on the
 # Fedora runner. Guide: CONTAINER.md.
 
@@ -22,6 +26,7 @@ on:
     paths:
       - 'container/**'
       - '.dockerignore'
+      - '.gitmodules'
       - '.flutter-version'
       - '**/pubspec.yaml'
       - 'pubspec.lock'
@@ -33,6 +38,7 @@ on:
     paths:
       - 'container/**'
       - '.dockerignore'
+      - '.gitmodules'
       - '.flutter-version'
       - '**/pubspec.yaml'
       - 'pubspec.lock'
@@ -75,10 +81,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          submodules: true
           persist-credentials: false
 
       - name: Lint container scripts
-        run: shellcheck container/*.sh
+        run: shellcheck -x --source-path=container/common container/*.sh
 
       - name: Free disk space
         run: |

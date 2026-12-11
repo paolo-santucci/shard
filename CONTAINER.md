@@ -8,8 +8,9 @@ distribution. Your personal state (git identity, GitHub login, caches) lives
 in your home directory, not in the image, and a bootstrap script sets it up.
 
 The image is published as **`ghcr.io/paolo-santucci/shard`** (private, like
-the repository) and built from
-[`container/Containerfile`](container/Containerfile). Nothing mobile is in it:
+the repository), built from
+[`container/Containerfile`](container/Containerfile) following the
+[common container rules](container/common/RULES.md). Nothing mobile is in it:
 no Android or iOS work until the Linux prototype is complete (`AGENTS.md`).
 
 - [What is in the image](#what-is-in-the-image)
@@ -24,6 +25,7 @@ no Android or iOS work until the Linux prototype is complete (`AGENTS.md`).
 - [How CI builds and publishes the image](#how-ci-builds-and-publishes-the-image)
 - [What the image does not contain](#what-the-image-does-not-contain)
 - [Troubleshooting](#troubleshooting)
+- [Changes: common container parts](#changes-common-container-parts)
 - [Changes from the old dev container](#changes-from-the-old-dev-container)
 
 ## What is in the image
@@ -35,7 +37,7 @@ no Android or iOS work until the Linux prototype is complete (`AGENTS.md`).
 | Desktop build | `clang`, `cmake`, `ninja-build`, `gcc-c++`, `pkgconf`, GTK 3, WebKitGTK 4.1, `libsecret` + `gnome-keyring`, SQLite with FTS5, libcurl, OpenSSL, jsoncpp, Mesa (EGL/GL) |
 | Media spikes | `mpv` (+ `mpv-devel`), GStreamer with the base, good, bad-free and libav plugins |
 | Headless | Xvfb (`xvfb-run`), D-Bus (`dbus-run-session`), `wayland-info`, DejaVu fonts |
-| Tools | `git`, `git-filter-repo`, `gh`, `vim`, `ripgrep` (`rg`), `shellcheck`, `jq`, `python3` (+ pip), `curl`, `zip`/`unzip`, `openssh-clients`, `bash-completion` |
+| Tools | `git`, `git-filter-repo`, `gh`, `vim`, `ripgrep` (`rg`), `just`, `shellcheck`, `jq`, `python3` (+ pip), `curl`, `zip`/`unzip`, `openssh-clients`, `bash-completion` |
 | Seed | A pub cache for the workspace manifests (`/opt/pub-cache-seed`); the bootstrap copies it into `~/.pub-cache` |
 | User | `dev`, uid/gid 1000, **no sudo** |
 | Helpers | `shard-bootstrap`, `shard-smoke-test` |
@@ -84,9 +86,9 @@ cd ~/shard
 bash scripts/check.sh
 ```
 
-- **Home:** `/home/shard` inside the container, `~/podman-home/shard` on the
-  host. With `--home-mode shared` you can open the checkout from the host as
-  your own files. The image's `dev` account becomes your login name.
+- **Home:** `/home/shard` inside the container, `~/airtight-home/shard` on
+  the host. With `--home-mode shared` you can open the checkout from the host
+  as your own files. The image's `dev` account becomes `hal9000`.
 - **GUI:** `--gui wayland` lets `flutter run -d linux` open the reader on your
   desktop. It needs the airtight-box SELinux domain, installed once (see the
   airtight-box README). Without it, use `--gui none`: builds and tests run
@@ -166,7 +168,6 @@ it changes anything, so you can run it again at any time.
 | Flutter settings | Analytics off, Linux desktop on: Flutter keeps these in your home, so they are set per user |
 | Pub cache | Copies the image's seed into `~/.pub-cache` |
 | Project | Runs `scripts/bootstrap.sh`: checks the Flutter pin, generates `apps/reader/linux` if missing, `flutter pub get`, `build_runner`, `flutter gen-l10n` |
-| Host integration | Reports whether a display, a GPU render node and a session D-Bus are available |
 | Smoke test | Runs `shard-smoke-test` at the level you choose |
 
 ```text
@@ -175,7 +176,8 @@ shard-bootstrap [options]
   --interactive        prompt even when stdin does not look like a terminal
   --repo DIR           the checkout
   --clone[=DIR]        clone the repository into DIR (default ~/shard)
-  --skip-project-setup do not run scripts/bootstrap.sh
+  --skip-project-setup skip Shard's steps (Flutter settings, pub cache,
+                       scripts/bootstrap.sh)
   --skip-smoke-test    do not run the smoke test at the end
   --smoke-level LEVEL  image | project | full  (default: image)
 ```
@@ -190,7 +192,7 @@ check and reports all problems at once; warnings do not fail the run.
 
 | Level | Checks |
 | --- | --- |
-| *(default)* image | Non-root user, writable home, image environment, UTF-8 locale. `git`, `gh`, `git-filter-repo`, `vim`, `rg`, `curl`, `zip`/`unzip`, `jq`, `shellcheck`, `python3`, `sqlite3`, `clang`, `cmake`, `ninja`, `pkg-config`, `xvfb-run`, `dbus-run-session`, `mpv`, each one found and the main ones exercised (commit, history rewrite, search, headless edit, lint). Flutter at the verified commit, Dart runs a program, the Linux engine is precached, analytics are suppressed. `pkg-config` finds GTK 3, GLib, libsecret, SQLite, WebKitGTK 4.1, mpv, libcurl, OpenSSL, jsoncpp, EGL and GL; `clang++` compiles and links a GTK 3 program; SQLite has FTS5; Xvfb and a private D-Bus start; gnome-keyring, GStreamer `playbin` and mpv are present. Host: display, GPU render node, session bus (warnings when missing). The pub seed and its copy in your home |
+| *(default)* image | Non-root user, writable home, image environment, UTF-8 locale. `git`, `gh`, `git-filter-repo`, `vim`, `rg`, `just`, `curl`, `zip`/`unzip`, `jq`, `shellcheck`, `python3`, `sqlite3`, `clang`, `cmake`, `ninja`, `pkg-config`, `xvfb-run`, `dbus-run-session`, `mpv`, `flutter`, `dart`, each one found and the main ones exercised (commit, history rewrite, search, headless edit, a recipe, lint). Flutter at the verified commit, Dart runs a program, the Linux engine is precached, analytics are suppressed. `pkg-config` finds GTK 3, GLib, libsecret, SQLite, WebKitGTK 4.1, mpv, libcurl, OpenSSL, jsoncpp, EGL and GL; `clang++` compiles and links a GTK 3 program; SQLite has FTS5; Xvfb and a private D-Bus start; gnome-keyring, GStreamer `playbin` and mpv are present. Host: display, GPU render node, session bus (warnings when missing). The pub seed and its copy in your home |
 | `--project` | Also: the checkout is readable by git and writable; `.flutter-version` matches the image; `apps/reader/linux` exists; the workspace resolves; `packages/core` passes `dart analyze` and `dart test`; `flutter build linux --debug` produces the bundle |
 | `--full` | Also `scripts/check.sh`, what Fedora CI runs: the backup script tests, analysis and tests of every package, the reader's widget tests under Xvfb and the release build |
 
@@ -232,10 +234,12 @@ runtime acceptance tests on a Fedora desktop.
 
 ## Build the image locally
 
-The build context is the repository root; the recipe uses a `RUN` bind
-mount, so it needs BuildKit (`docker buildx`) or Buildah/Podman:
+The build context is the repository root, and the common parts come from the
+`container/common` submodule; the recipe uses a `RUN` bind mount, so it
+needs BuildKit (`docker buildx`) or Buildah/Podman:
 
 ```bash
+git submodule update --init
 podman build -f container/Containerfile -t shard .
 ```
 
@@ -245,11 +249,10 @@ the commands above. Build arguments:
 | Argument | Default |
 | --- | --- |
 | `FLUTTER_COMMIT` | `f6ff1529fd6d8af5f706051d9251ac9231c83407`, the commit of the `.flutter-version` tag (keep in step with `linux.yml`) |
-| `USERNAME`, `USER_UID`, `USER_GID` | `dev`, `1000`, `1000` |
 
-Only `.flutter-version`, the workspace `pubspec` manifests and the three
-scripts in `container/` are sent to the build (`.dockerignore`, which Podman
-reads too).
+Only `.flutter-version`, the workspace `pubspec` manifests, the files in
+`container/` and the common parts are sent to the build (`.dockerignore`,
+which Podman reads too).
 
 When the Flutter version changes, update `.flutter-version`, the verified
 commit in the Containerfile and in `linux.yml` together. When a native
@@ -262,17 +265,20 @@ dependency changes, update the Containerfile, `linux.yml` and
 
 | Trigger | Builds and tests | Publishes |
 | --- | --- | --- |
-| Push to `main` touching `container/**`, `.dockerignore`, `.flutter-version`, a `pubspec.yaml`, `pubspec.lock`, `scripts/bootstrap.sh`, `scripts/check.sh` or the workflow | yes | `latest`, `sha-<commit>` |
+| Push to `main` touching `container/**`, `.dockerignore`, `.gitmodules`, `.flutter-version`, a `pubspec.yaml`, `pubspec.lock`, `scripts/bootstrap.sh`, `scripts/check.sh` or the workflow | yes | `latest`, `sha-<commit>` |
 | Pull request to `main` touching the same paths | yes | no |
 | Weekly schedule (Monday 05:17 UTC): Fedora updates | yes | `latest`, `sha-<commit>`, `YYYYMMDD` |
 | Manual run (**Actions → Container image → Run workflow**) | yes | when run on `main` |
 
-Every run lints the scripts in `container/` with shellcheck, executes the
+Every run lints the scripts in `container/` with shellcheck (following the
+common frameworks), executes the
 image smoke test, then the bootstrap and the `--project` smoke test against the
 checkout. A manual run can also tick *full_check* (`scripts/check.sh` inside
 the image). Nothing is published unless every step passes. GitHub Actions
 publishes with its scoped `GITHUB_TOKEN`; keep the package private and give
-the repository Actions access in the package settings.
+the repository Actions access in the package settings. Dependabot
+(`.github/dependabot.yml`) opens a pull request when `container/common`
+changes; the same workflow tests it.
 
 ## What the image does not contain
 
@@ -298,7 +304,23 @@ the repository Actions access in the package settings.
 | `apps/reader/linux is missing` | Run `shard-bootstrap` (runs `scripts/bootstrap.sh`) |
 | Secure-storage tests fail with D-Bus or Secret Service errors | Run them under `dbus-run-session` with an unlocked keyring (see [Desktop UI, media and secure storage](#desktop-ui-media-and-secure-storage)) |
 | `Wayland display reachable` fails | airtight-box: `airtight-box --gui-status shard`; after a new login, `airtight-box --restart shard` |
+| `podman build` fails on `container/common/...` | The submodule is not checked out: `git submodule update --init` |
 | `this shell lacked FLUTTER_ROOT ...` | You entered without the image environment; open a login shell (`bash -l`) |
+
+## Changes: common container parts
+
+The scripts are now built on
+[common-container](https://github.com/paolo-santucci/common-container),
+included as the `container/common` submodule: the common packages (now with
+`just`), the user, the profile installation, the bootstrap and smoke-test
+frameworks and the Flutter stack are shared by every project.
+
+- `--skip-project-setup` now skips all of Shard's steps, the Flutter settings
+  and the pub cache included (it used to skip only `scripts/bootstrap.sh`).
+- The bootstrap no longer reports the display, the GPU and the session bus:
+  the smoke test does, as warnings.
+- The `USERNAME`, `USER_UID` and `USER_GID` build arguments are gone: the
+  user is always `dev`, uid/gid 1000.
 
 ## Changes from the old dev container
 

@@ -4,7 +4,7 @@ Local-first, read-only multimedia feed reader. Fedora Linux exploratory prototyp
 
 ## Development container
 
-A private Fedora 44 image, `ghcr.io/paolo-santucci/shard`, has the whole Linux toolchain: Flutter at the commit CI verifies, the GTK/WebKitGTK/SQLite/media libraries, Xvfb, `git`, `gh`, `git-filter-repo`, `vim` and `ripgrep`. It runs with rootless Podman (SELinux on), [airtight-box](https://github.com/paolo-santucci/airtight-box) or Docker, without an IDE:
+A private Fedora 44 image, `ghcr.io/paolo-santucci/shard`, has the whole Linux toolchain: Flutter at the commit CI verifies, the GTK/WebKitGTK/SQLite/media libraries, Xvfb, `git`, `gh`, `git-filter-repo`, `vim`, `ripgrep` and `just`; its common parts come from the `container/common` submodule ([common-container](https://github.com/paolo-santucci/common-container)). It runs with rootless Podman (SELinux on), [airtight-box](https://github.com/paolo-santucci/airtight-box) or Docker, without an IDE:
 
 ```bash
 podman run -it --rm --userns=keep-id:uid=1000,gid=1000 \
