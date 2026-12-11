@@ -1460,9 +1460,49 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         if (!keepAvailable) authorizedImages.clear();
       }
       var initialPolicy = ExistingNotePolicy.refuse;
+      var scopedHistory = await db.currentDestinationExports(entry.id, vaultRoot);
+      if (!mounted) return;
       var history = await db.recentLocalExports(entry.id);
       if (!mounted) return;
-      if (history.records.isNotEmpty) {
+      var useScopedHistory = scopedHistory.records.isNotEmpty;
+      if (useScopedHistory && history.records.isNotEmpty) {
+        final scope = await selectExportHistoryScope(context, vaultRoot);
+        if (!mounted || scope == null) return;
+        useScopedHistory = scope;
+      }
+      ({String relativePath, String contentHash})? selectedRecord;
+      if (useScopedHistory) {
+        DestinationExportRecord? record;
+        if (scopedHistory.records.length == 1 && !scopedHistory.hasOlder) {
+          record = scopedHistory.records.single;
+        }
+        while (record == null) {
+          final selection = await selectExportHistoryRecord(
+            context,
+            scopedHistory.records.map((record) => record.relativePath).toList(),
+            hasOlder: scopedHistory.hasOlder,
+          );
+          if (!mounted || selection == null) return;
+          if (selection.older) {
+            scopedHistory = await db.currentDestinationExports(
+              entry.id, vaultRoot, after: scopedHistory.records.last,
+            );
+            if (!mounted) return;
+            if (scopedHistory.records.isEmpty) {
+              _message(labels.exportHistoryUnavailable);
+              return;
+            }
+            continue;
+          }
+          final index = selection.index;
+          if (index == null) return;
+          record = scopedHistory.records[index];
+        }
+        selectedRecord = (
+          relativePath: record.relativePath,
+          contentHash: record.contentHash,
+        );
+      } else if (history.records.isNotEmpty) {
         ExportRecord? record;
         if (history.records.length == 1 && !history.hasOlder) {
           record = history.records.single;
@@ -1491,9 +1531,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           if (index == null) return;
           record = history.records[index];
         }
+        selectedRecord = (
+          relativePath: record.relativePath,
+          contentHash: record.contentHash,
+        );
+      }
+      if (selectedRecord != null) {
         final decision = await showExportHistoryDialog(
-          context, exporter, record.relativePath, record.contentHash,
+          context, exporter, selectedRecord.relativePath, selectedRecord.contentHash,
           vaultRoot: vaultRoot,
+          destinationScoped: useScopedHistory,
         );
         if (!mounted || decision.action == ExportHistoryAction.cancel) return;
         if (decision.action == ExportHistoryAction.unavailable) {

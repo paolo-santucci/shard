@@ -217,3 +217,17 @@ Dev Container run 48510913107, job 149028640415, failed during DNF resolution be
 ## Checkpoint: required developer CLI tools (2026-12-10)
 
 Initial HEAD: 2e9939083f3f49f426529ad190c726ee1f7fd769. Fedora run 48511112684 succeeded. Dev Container run 48511112666, job 149029315957, built the image, passed the full container validation including Linux release build and authenticated to GHCR, but registry push failed with `error from registry: denied` before confirming either tag. Exact registry denial cause is unverified; package/repository write access requires inspection if repeated. Added Fedora vim-enhanced and git-filter-repo to the image and native setup; retained git, gh and ripgrep. The container publication gate now executes version commands for all five tools as the non-root user. Updated the manual. New image validation and GHCR push remain pending; no mobile validation or repository visibility change.
+
+
+## Checkpoint: destination-aware history selection (2026-12-11)
+
+Initial HEAD: 05b88324a66c971355cf699e8490ea6d8ccd8b13. Fedora run 48523263564 (job 149071247546) and Dev Container run 48523263470 (job 149071247404) completed successfully. Fedora logs confirm all three complete-note goldens. Container logs confirm both GHCR tags published with digest sha256:b58daee554f555d8ec7167f3b966a7c0c383b965ed234414df6850f60342cf64. Host GUI and mobile validation were not performed.
+
+M6-02 / EXP-06: integrate current-destination keyset pages and explicit scope choice, retaining the unbound compatibility projection, consent before all history inspection, bounded relocation and separate collision confirmation. Add EN/IT labels and widget regressions. A stale/empty next scoped page stops rather than falling back to legacy history. Older destination registrations and recovery after restore remain follow-ups. No database or synchronization change. Both ARB files parsed and edit anchors checked; no local Dart/Flutter execution. New Fedora CI required. docs/IMPLEMENTATION.md is absent (404); used docs/BACKLOG.md and docs/IMPLEMENTATION_STATUS.md instead.
+
+| Scope | Initial implementation | New implementation | Initial CI validation | New CI validation at authoring |
+|---|---:|---:|---:|---:|
+| Overall / M0–M8 task acceptance | N/D | N/D | N/D | N/D (audit outstanding) |
+| M6-01 full-note golden coverage | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | N/D (pending) |
+
+Golden coverage delta: 0 percentage points; no new whole-task acceptance claimed. Next: verify Fedora CI; continue recovery for older destination registrations and audit backlog acceptance.

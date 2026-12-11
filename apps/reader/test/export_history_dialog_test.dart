@@ -41,6 +41,7 @@ void main() {
     TestExporter exporter,
     ValueChanged<ExportHistoryDecision> onDecision, {
     bool inspect = true,
+    bool destinationScoped = false,
   }) async {
     await tester.pumpWidget(MaterialApp(
       locale: const Locale('en'),
@@ -52,6 +53,7 @@ void main() {
             onDecision(await showExportHistoryDialog(
               context, exporter, 'Original.md', 'hash',
               vaultRoot: '/vault',
+              destinationScoped: destinationScoped,
             ));
           },
           child: const Text('Start'),
@@ -68,6 +70,59 @@ void main() {
       expect(exporter.inspections, 1);
     }
   }
+
+  testWidgets('scoped history still requires explicit inspection', (tester) async {
+    final exporter = TestExporter([]);
+    ExportHistoryDecision? decision;
+    await start(tester, exporter, (value) => decision = value,
+        inspect: false, destinationScoped: true);
+    expect(find.text('Current vault exports'), findsOneWidget);
+    expect(find.text('Export destination not recorded'), findsNothing);
+    expect(exporter.inspections, 0);
+    await tester.tap(find.text('Inspect this vault'));
+    await tester.pumpAndSettle();
+    expect(exporter.inspections, 1);
+    expect(exporter.scans, 0);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(decision?.action, ExportHistoryAction.cancel);
+  });
+
+  testWidgets('scope selection distinguishes registered and unbound history',
+      (tester) async {
+    bool? selected;
+    var returned = false;
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: Builder(builder: (context) => TextButton(
+          onPressed: () async {
+            selected = await selectExportHistoryScope(context, '/vault');
+            returned = true;
+          },
+          child: const Text('Choose'),
+        )),
+      ),
+    ));
+    await tester.tap(find.text('Choose'));
+    await tester.pumpAndSettle();
+    expect(returned, isFalse);
+    await tester.tap(find.text('Current vault exports'));
+    await tester.pumpAndSettle();
+    expect(selected, isTrue);
+    await tester.tap(find.text('Choose'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unbound export history'));
+    await tester.pumpAndSettle();
+    expect(selected, isFalse);
+    await tester.tap(find.text('Choose'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(selected, isNull);
+  });
 
   testWidgets('unbound history can be cancelled without reading the vault',
       (tester) async {
