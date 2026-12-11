@@ -10,6 +10,33 @@ typedef ExportHistoryDecision = ({ExportHistoryAction action, String? path});
 
 typedef ExportHistorySelection = ({int? index, bool older});
 
+/// Select the current registered destination or the unbound compatibility
+/// projection. Neither choice authorizes reading or writing vault files.
+Future<bool?> selectExportHistoryScope(BuildContext context, String vaultRoot) {
+  final labels = AppLocalizations.of(context)!;
+  return showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(labels.exportHistoryChooseTitle),
+      content: Text(vaultRoot),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(labels.exportHistoryCurrentVault),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(labels.exportHistoryUnboundRecords),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(labels.cancel),
+        ),
+      ],
+    ),
+  );
+}
+
 /// Choose a local history record explicitly before inspecting its bytes.
 /// The caller supplies a bounded, most-recent-first list and retains the
 /// matching record/hash. Selecting a path never authorizes opening or writing.
@@ -60,15 +87,20 @@ Future<ExportHistoryDecision> showExportHistoryDialog(
   String relativePath,
   String contentHash, {
   required String vaultRoot,
+  bool destinationScoped = false,
 }) async {
   final labels = AppLocalizations.of(context)!;
-  // Existing records contain no destination identity. A matching hash alone
-  // cannot establish that the currently configured vault is the original one.
+  // Even scoped evidence is not proof of filesystem identity. Keep inspection
+  // explicit, and never treat legacy projection records as destination-bound.
   final consent = await showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text(labels.exportHistoryUnboundTitle),
-      content: Text('${labels.exportHistoryUnboundExplanation}\n\n$vaultRoot\n$relativePath'),
+      title: Text(destinationScoped
+          ? labels.exportHistoryCurrentVault
+          : labels.exportHistoryUnboundTitle),
+      content: Text(
+        '${destinationScoped ? labels.exportHistoryScopedExplanation : labels.exportHistoryUnboundExplanation}\n\n$vaultRoot\n$relativePath',
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, 'inspect'),

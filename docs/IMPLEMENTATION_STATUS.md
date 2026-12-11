@@ -232,3 +232,8 @@ M6-02 / EXP-06: successful vault publication now records the active canonical de
 ## Destination-scoped history pagination
 
 M6-02 / EXP-06: schema-v5 history now has item/destination-bound keyset pages with twenty visible rows and one lookahead. Stale or foreign cursors return no results; the active registration and query share a transaction. Regression coverage exercises timestamp ties, older dates, exhaustion, item/root isolation and rotation back to the same root. The prior Fedora run 48492708801 passed, including scoped history and v4 migration tests. New CI pending at authoring; the UI still uses the legacy projection and explicit consent. No schema, backup or remote event change.
+
+
+## Destination-aware export history selection (2026-12-11)
+
+M6-02 / EXP-06: wire the current registered vault's scoped keyset pages into the export workflow with an explicit scope choice when unbound projection records also exist. Retain the unbound consent warning and separate collision confirmation; scoped history also requires explicit inspection. Add EN/IT labels and widget fixtures for scope selection and scoped consent. Older destination registrations remain inaccessible as scoped history. CI pending.
