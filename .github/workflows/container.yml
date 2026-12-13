@@ -28,10 +28,6 @@ on:
       - '.dockerignore'
       - '.gitmodules'
       - '.flutter-version'
-      - '**/pubspec.yaml'
-      - 'pubspec.lock'
-      - 'scripts/bootstrap.sh'
-      - 'scripts/check.sh'
       - '.github/workflows/container.yml'
   pull_request:
     branches: [main]
@@ -40,10 +36,6 @@ on:
       - '.dockerignore'
       - '.gitmodules'
       - '.flutter-version'
-      - '**/pubspec.yaml'
-      - 'pubspec.lock'
-      - 'scripts/bootstrap.sh'
-      - 'scripts/check.sh'
       - '.github/workflows/container.yml'
   schedule:
     # Weekly rebuild: Fedora security fixes and package updates.
