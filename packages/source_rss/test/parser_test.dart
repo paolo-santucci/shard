@@ -54,8 +54,14 @@ void main() {
   test('channel resolver supports IDs but does not guess handles', () {
     const id = 'UC1234567890123456789012';
     expect(youtubeChannelFeed(id)?.queryParameters['channel_id'], id);
-    expect(youtubeChannelFeed('https://www.youtube.com/channel/$id'),
-        youtubeChannelFeed(id));
+    expect(
+      youtubeChannelFeed('https://www.youtube.com/channel/$id'),
+      youtubeChannelFeed(id),
+    );
+    expect(
+      youtubeChannelFeed('https://m.youtube.com/channel/$id/videos?si=x'),
+      youtubeChannelFeed(id),
+    );
     expect(youtubeChannelFeed('@example'), isNull);
   });
   test('Retry-After supports delta and date; invalid values are ignored', () {
@@ -100,8 +106,24 @@ void main() {
     expect(content,isNot(contains('foreign.png')));
   });
 
-  test('Atom preserves XHTML and escapes literal text without following src', () {
-    final page=parseFeed('''
+  test('plain multi-line YouTube descriptions keep their line breaks', () {
+    final page = parseFeed(
+      '''
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:m="http://search.yahoo.com/mrss/">
+<title>Fixture</title><entry><id>one</id><title>One</title>
+<m:group><m:description>First &lt;line&gt;
+Second</m:description></m:group></entry></feed>''',
+      url,
+      now,
+    );
+    expect(page.items.single.feedContent, 'First &lt;line&gt;<br>Second');
+  });
+
+  test(
+    'Atom preserves XHTML and escapes literal text without following src',
+    () {
+      final page = parseFeed(
+        '''
 <feed xmlns="http://www.w3.org/2005/Atom"><title>Atom</title>
 <entry><id>one</id><title>One</title><content type="xhtml">
 <div xmlns="http://www.w3.org/1999/xhtml"><p>Rich <b>text</b></p></div>
