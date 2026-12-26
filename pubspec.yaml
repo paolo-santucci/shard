@@ -6,6 +6,7 @@ workspace:
   - apps/reader
   - packages/core
   - packages/source_rss
+  - packages/source_instagram
   - packages/persistence
   - packages/content_processing
   - packages/content_export

@@ -1,0 +1,12 @@
+name: shard_source_instagram
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+dependencies:
+  shard_core: any
+  html: 0.15.6
+  dio: 5.9.0
+dev_dependencies:
+  test: ^1.25.0

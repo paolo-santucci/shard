@@ -34,6 +34,16 @@ String? rasterExtension(List<int> b) {
   return null;
 }
 
+/// Instagram signs file addresses again at every refresh and moves them among
+/// hosts. The path alone names the file, so a cached image stays available
+/// offline and for export. Every other address is compared in full.
+String cacheIdentity(Uri uri) =>
+    uri.scheme == 'https' &&
+        (uri.host.endsWith('.cdninstagram.com') ||
+            uri.host.endsWith('.fbcdn.net'))
+    ? 'instagram:' + uri.path
+    : uri.toString();
+
 /// Dedicated disposable cache; never pass a vault or data directory as root.
 /// Returned bytes own their memory, so eviction cannot invalidate an open image.
 class MediaCache {
@@ -50,7 +60,8 @@ class MediaCache {
     return result;
   }
 
-  String _key(Uri uri) => sha256.convert(utf8.encode(uri.toString())).toString();
+  String _key(Uri uri) =>
+      sha256.convert(utf8.encode(cacheIdentity(uri))).toString();
   final _managed = RegExp(r'^[a-f0-9]{64}\.(png|jpg|gif|webp)$');
 
   Future<void> _ensureRoot() async {

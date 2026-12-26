@@ -393,7 +393,8 @@ class ReaderDatabase extends _$ReaderDatabase {
 
   /// Filter before limiting, so a saved or matching item outside the newest
   /// global window is still discoverable. No loading of all states/links into
-  /// the UI. The JSON array holds only local hidden-Shorts source IDs.
+  /// the UI. The JSON array holds only local source IDs whose short videos
+  /// (YouTube Shorts or Instagram Reels) are hidden.
   Stream<FeedWindow> watchFeedWindow(FeedWindowQuery query) {
     if (query.limit<1 || query.limit>100000 ||
         !{'all','unread','saved'}.contains(query.filter)) {
@@ -423,13 +424,17 @@ class ReaderDatabase extends _$ReaderDatabase {
         (scope.isEmpty?'':'WHERE '+scope.join(' AND '))+') ';
     const inScope='SELECT 1 FROM feed_entry_sources r JOIN scoped_sources sc '
         'ON sc.id=r.subscription_id WHERE (r.item_id=f.id OR r.item_id IN ($_aliasIds))';
-    if(scope.isNotEmpty) conditions.add('EXISTS ('+inScope+')');
-    if(query.filter=='saved') conditions.add('($_viewSaved)=1');
-    if(query.filter=='unread') conditions.add('($_viewRead)=0');
-    if(query.filter!='saved' && hidden.isNotEmpty) {
-      conditions.add("(f.kind!='shortVideo' OR NOT EXISTS ("+inScope+
-        ") OR EXISTS ("+inScope+
-        ' AND r.subscription_id NOT IN (SELECT value FROM json_each(?))))');
+    if (scope.isNotEmpty) conditions.add('EXISTS (' + inScope + ')');
+    if (query.filter == 'saved') conditions.add('($_viewSaved)=1');
+    if (query.filter == 'unread') conditions.add('($_viewRead)=0');
+    if (query.filter != 'saved' && hidden.isNotEmpty) {
+      conditions.add(
+        "(f.kind NOT IN ('shortVideo','reel') OR NOT EXISTS (" +
+            inScope +
+            ") OR EXISTS (" +
+            inScope +
+            ' AND r.subscription_id NOT IN (SELECT value FROM json_each(?))))',
+      );
       variables.add(Variable<String>(query.hiddenShorts));
     }
     final terms=query.search.trim().split(RegExp(r'\s+')).where((s)=>s.isNotEmpty).take(16);
