@@ -4,9 +4,9 @@ The functional decisions are confirmed; this file is the explicit record of choi
 
 | ID | Issue | Gate / proposed resolution |
 |---|---|---|
-| O-01 | Instagram access to arbitrary personal/private profiles and stories is not established by official APIs; terms and authorization remain unresolved. | SP-04–06; no automated live access without permission. Mock/manual fallback, independent NO-GO. |
+| O-01 | Instagram personal and private profiles and other people's stories are not available from official APIs. Own account and public professional profiles are implemented but not tested live. | SP-04–06; ADR-028. No access outside the official API; manual bookmark fallback. |
 | O-02 | Original-language third-party YouTube transcripts not guaranteed; original language and Shorts classification may be unknown. | SP-07/08; do not infer from duration or translate; unknown status and explicit unavailable. Proposed default: retain unknown items rather than wrongly filter. |
-| O-03 | Fedora embedded WebView/official player, client identification and native media compatibility. | SP-01–03; external browser fallback does not satisfy embedded playback requirement. |
+| O-03 | Fedora embedded WebView/official player, client identification and media decoders (H.264 is not installed by default). | SP-01–03; [PROVIDER_TESTING.md](PROVIDER_TESTING.md). External browser fallback does not satisfy embedded playback requirement. |
 | O-04 | Immutable log vs public-to-private transition, withdrawal or deletion obligations. | Restrict sync to authorized non-sensitive data until purge/redesign validated; no private data anywhere in remote events, no reliance on later encryption. |
 | O-05 | Restore of populated backup vs empty-only join and writer identity. | Restore offline with fresh ID; no automatic reconnect or replay of restored old writer. Initial reconciliation deferred. |
 | O-06 | Concurrent delete/save and alias merges, local retention replay, permission change while a batch is staged. | Property-test deterministic semantics; keep recoverable allowed data; block affected remote publication if unresolved. Proposed batch format and sequence gap handling need finalization. |

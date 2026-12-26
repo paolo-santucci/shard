@@ -7,17 +7,34 @@ import 'shard_source_rss.dart';
 
 final _handlePattern=RegExp(r'^@[A-Za-z0-9._-]{3,30}$');
 
+const _channelTabs = {
+  'featured',
+  'videos',
+  'shorts',
+  'streams',
+  'playlists',
+  'community',
+  'about',
+};
+
 /// Conservative ASCII handle subset. Other handles use manual channel ID.
+/// Share links carry tracking parameters and may point at a channel tab.
 String? youtubeHandle(String raw) {
-  final input=raw.trim();
-  if(_handlePattern.hasMatch(input)) return input;
-  final uri=webUri(input);
-  if(uri==null || uri.scheme!='https' ||
-      !{'youtube.com','www.youtube.com'}.contains(uri.host) ||
-      uri.hasPort || uri.hasQuery || uri.hasFragment) return null;
-  final segments=uri.pathSegments.where((p)=>p.isNotEmpty).toList();
-  if(segments.length!=1 || !_handlePattern.hasMatch(segments.single)) return null;
-  return segments.single;
+  final input = raw.trim();
+  if (_handlePattern.hasMatch(input)) return input;
+  final uri = webUri(input);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      !youtubeHosts.contains(uri.host) ||
+      uri.hasPort)
+    return null;
+  final segments = uri.pathSegments.where((p) => p.isNotEmpty).toList();
+  if (segments.isEmpty ||
+      segments.length > 2 ||
+      !_handlePattern.hasMatch(segments.first) ||
+      (segments.length == 2 && !_channelTabs.contains(segments.last)))
+    return null;
+  return segments.first;
 }
 
 /// Optional, explicit one-shot official API lookup. No scraping, retries,

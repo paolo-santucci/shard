@@ -11,7 +11,15 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shard_core/refresh_scheduler.dart';
 import 'package:shard_core/reconnect_gate.dart';
 import 'package:shard_core/portable_template.dart';
-import 'package:shard_core/shard_core.dart' show webUri, SourceFailure, FailureType, instagramProfile, FeedPage, SourceType;
+import 'package:shard_core/shard_core.dart'
+    show
+        webUri,
+        SourceFailure,
+        FailureType,
+        instagramProfile,
+        completeSourceInput,
+        FeedPage,
+        SourceType;
 import 'package:shard_persistence/shard_persistence.dart';
 import 'package:shard_content_processing/shard_content_processing.dart' show extractArticle, formatFeedContent;
 import 'package:shard_content_export/shard_content_export.dart';
@@ -20,9 +28,15 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:shard_source_rss/shard_source_rss.dart';
 import 'package:shard_source_rss/youtube_handle.dart';
+import 'package:shard_source_instagram/shard_source_instagram.dart'
+    show SocialMedia, decodeSocialContent;
 
 import 'l10n/generated/app_localizations.dart';
 import 'embedded_browser.dart';
+import 'player_pages.dart';
+import 'instagram_controller.dart';
+import 'instagram_settings.dart';
+import 'social_media_view.dart';
 import 'cached_article_image.dart';
 import 'sync_controller.dart';
 import 'diagnostics.dart';
@@ -34,7 +48,12 @@ import 'article_search.dart';
 import 'export_history_dialog.dart';
 import 'package:shard_persistence/public_sync_domain.dart';
 
-final connectivityHintsProvider = Provider<Stream<ConnectivityHint>>((ref) => const Stream.empty());
+final connectivityHintsProvider = Provider<Stream<ConnectivityHint>>(
+  (ref) => const Stream.empty(),
+);
+final instagramProvider = ChangeNotifierProvider<InstagramController>(
+  (ref) => InstagramController(),
+);
 final diagnosticsProvider = Provider<DiagnosticLog?>((ref) => null);
 final recoveryProvider = Provider<RecoveryService?>((ref)=>null);
 final recoveryStartupProvider = Provider<RecoveryStartup>((ref)=>RecoveryStartup.none);
@@ -116,6 +135,9 @@ class ShardApp extends ConsumerWidget {
     );
   }
 }
+
+const _instagramHosts = {'instagram.com', 'www.instagram.com'};
+const _instagramKinds = {'image', 'carousel', 'reel'};
 
 enum FeedFilter { all, unread, saved }
 
@@ -213,6 +235,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (!mounted) return;
     await _sync.initialize();
     if (!mounted) return;
+    await ref.read(instagramProvider).initialize();
+    if (!mounted) return;
     _initialized = true;
     _resumeRequested = true;
     _drainAutomaticRefresh();
@@ -295,7 +319,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Future<void> _add() async {
     final labels = AppLocalizations.of(context)!;
     String draft = '';
-    final value = await showDialog<String>(
+    final input = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(labels.add),
@@ -317,29 +341,74 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         ],
       ),
     );
-    if (value == null || !mounted) return;
-    final handle=youtubeHandle(value);
-    final uri = handle==null ? youtubeChannelFeed(value) ?? webUri(value) : await _resolveHandle(handle);
-    if(!mounted || (handle!=null && uri==null)) return;
+    if (input == null || !mounted) return;
+    final value = completeSourceInput(input);
+    final handle = youtubeHandle(value);
+    final uri = handle == null
+        ? youtubeChannelFeed(value) ?? webUri(value)
+        : await _resolveHandle(handle);
+    if (!mounted || (handle != null && uri == null)) return;
     if (uri == null) {
       _message(labels.invalidUrl);
       return;
     }
-    if ({'instagram.com','www.instagram.com'}.contains(uri.host.toLowerCase())) {
+    if (_instagramHosts.contains(uri.host.toLowerCase())) {
       final profile = instagramProfile(value);
       if (profile == null) {
         _message(labels.instagramInvalid);
         return;
       }
       final db = ref.read(databaseProvider);
-      await _write(() => db.storePage(profile, FeedPage(
-        title: '@'+profile.pathSegments.first, sourceType: SourceType.instagram, items: [],
-      )));
-      if (mounted) _message(labels.instagramManual);
+      await _write(
+        () => db.storePage(
+          profile,
+          FeedPage(
+            title: '@' + profile.pathSegments.first,
+            sourceType: SourceType.instagram,
+            items: [],
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (ref.read(instagramProvider).canFetch(profile)) {
+        await _refresh([profile]);
+      } else {
+        _message(_bookmarkReason(labels));
+      }
       return;
     }
     await _refresh([uri], discover: true);
   }
+
+  /// Why a profile is only a bookmark in the current connection state.
+  String _bookmarkReason(AppLocalizations labels) =>
+      switch (ref.read(instagramProvider).status) {
+        InstagramStatus.disconnected => labels.instagramManual,
+        InstagramStatus.expired => labels.refreshSessionExpired,
+        InstagramStatus.connected => labels.instagramNotCovered,
+      };
+
+  RefreshProvider _providerOf(Uri uri) {
+    final host = uri.host.toLowerCase();
+    return _instagramHosts.contains(host)
+        ? RefreshProvider.instagram
+        : youtubeHosts.contains(host)
+        ? RefreshProvider.youtube
+        : RefreshProvider.rss;
+  }
+
+  String _failureLabel(FailureType? type, AppLocalizations labels) =>
+      switch (type) {
+        FailureType.rateLimited => labels.refreshRateLimited,
+        FailureType.accessDenied => labels.refreshAccessDenied,
+        FailureType.resourceNotFound => labels.refreshNotFound,
+        FailureType.timeout => labels.refreshTimeout,
+        FailureType.networkUnavailable => labels.refreshNoConnection,
+        FailureType.unsupportedContent ||
+        FailureType.malformedResponse => labels.refreshUnsupported,
+        FailureType.sessionExpired => labels.refreshSessionExpired,
+        _ => labels.refreshFailed,
+      };
 
   Future<Uri?> _resolveHandle(String handle) async {
     final labels=AppLocalizations.of(context)!;
@@ -399,14 +468,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   void _refreshStatus(Uri uri, DiagnosticEvent event, Stopwatch watch, {FailureType? failure}) {
     if (!mounted) return;
-    final source = uri.host == 'www.youtube.com' || uri.host == 'youtube.com'
-        ? DiagnosticSource.youtube : DiagnosticSource.rss;
-    setState(() => _sourceStatus[uri.toString()] = (event,failure));
-    _log(event,source:source,elapsedMs:watch.elapsedMilliseconds,failure:failure);
+    final source = switch (_providerOf(uri)) {
+      RefreshProvider.rss => DiagnosticSource.rss,
+      RefreshProvider.youtube => DiagnosticSource.youtube,
+      RefreshProvider.instagram => DiagnosticSource.instagram,
+    };
+    setState(() => _sourceStatus[uri.toString()] = (event, failure));
+    _log(
+      event,
+      source: source,
+      elapsedMs: watch.elapsedMilliseconds,
+      failure: failure,
+    );
   }
 
   String _sourceSubtitle(Subscription source, AppLocalizations labels) {
-    if (source.sourceType == 'instagram') return labels.instagramManual;
+    if (source.sourceType == 'instagram' &&
+        !ref.read(instagramProvider).canFetch(Uri.parse(source.url)))
+      return _bookmarkReason(labels);
     final status = _sourceStatus[source.url];
     final parts = <String>[source.sourceType];
     if (source.lastRefresh != null) {
@@ -421,13 +500,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         DiagnosticEvent.refreshSuccess => labels.refreshSuccess,
         DiagnosticEvent.refreshCancelled => labels.refreshCancelled,
         DiagnosticEvent.refreshSkipped => labels.refreshCooldown,
-        _ => switch (failure) {
-          FailureType.rateLimited => labels.refreshRateLimited,
-          FailureType.accessDenied => labels.refreshAccessDenied,
-          FailureType.resourceNotFound => labels.refreshNotFound,
-          FailureType.timeout => labels.refreshTimeout,
-          _ => labels.refreshFailed,
-        },
+        _ => _failureLabel(failure, labels),
       });
     }
     return parts.join('\n');
@@ -457,14 +530,35 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       if (!mounted || !_active) return;
       final now = DateTime.now().toUtc();
       final rssMinutes = await _settingLimit(db, 'rss_minutes', 5, 1440);
-      final youtubeMinutes = await _settingLimit(db, 'youtube_minutes', 10, 1440);
-      final due = sources.where((s) {
-        final minimum = Duration(minutes: s.sourceType == 'youtube' ? youtubeMinutes : rssMinutes);
-        return s.enabled && s.sourceType != 'instagram' &&
-          (s.blockedUntil == null || !now.isBefore(s.blockedUntil!)) && (s.lastRefresh == null ||
-          now.difference(s.lastRefresh!) >= minimum);
-      }).map((s) => Uri.parse(s.url)).toList();
-      await _refresh(due);
+      final youtubeMinutes = await _settingLimit(
+        db,
+        'youtube_minutes',
+        10,
+        1440,
+      );
+      final instagramMinutes = await _settingLimit(
+        db,
+        'instagram_minutes',
+        15,
+        1440,
+      );
+      final due = sources
+          .where((s) {
+            final minimum = Duration(
+              minutes: switch (s.sourceType) {
+                'youtube' => youtubeMinutes,
+                'instagram' => instagramMinutes,
+                _ => rssMinutes,
+              },
+            );
+            return s.enabled &&
+                (s.blockedUntil == null || !now.isBefore(s.blockedUntil!)) &&
+                (s.lastRefresh == null ||
+                    now.difference(s.lastRefresh!) >= minimum);
+          })
+          .map((s) => Uri.parse(s.url))
+          .toList();
+      await _refresh(due, automatic: true);
       if (mounted && _active) {
         final configured = int.tryParse(await db.getSetting('retention_days') ?? '') ?? 90;
         await db.applyConfiguredRetention(now, configured);
@@ -477,18 +571,32 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
-  Future<void> _refresh(List<Uri> urls, {bool discover = false}) async {
-    urls = urls.where((uri) => !{'instagram.com','www.instagram.com'}.contains(uri.host.toLowerCase())).toList();
-    if (_refreshing || !_active || urls.isEmpty) return;
+  Future<void> _refresh(
+    List<Uri> urls, {
+    bool discover = false,
+    bool automatic = false,
+  }) async {
+    final instagram = ref.read(instagramProvider);
+    // Profiles the current session cannot read stay manual bookmarks.
+    urls = urls
+        .where(
+          (uri) =>
+              _providerOf(uri) != RefreshProvider.instagram ||
+              instagram.canFetch(uri),
+        )
+        .toList();
+    final stories = !discover && instagram.storiesDue(manual: !automatic);
+    if (_refreshing || !_active || (urls.isEmpty && !stories)) return;
     final labels = AppLocalizations.of(context)!;
     final db = ref.read(databaseProvider);
     _cancelled = false;
     setState(() {
       _refreshing = true;
-      _refreshTotal = urls.toSet().length;
+      _refreshTotal = urls.toSet().length + (stories ? 1 : 0);
       _refreshDone = 0;
     });
     var failures = 0;
+    FailureType? lastFailure;
     bool active() => mounted && _active && !_cancelled;
     try {
       final previous = {for (final source in await db.getSubscriptions()) source.url: source};
@@ -497,68 +605,154 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         youtubeLimit: await _settingLimit(db, 'youtube_concurrency', 4, 4),
         perRssHost: await _settingLimit(db, 'rss_per_host', 2, 2),
       );
-      await scheduler.run([
-        for (final uri in urls.toSet())
-          RefreshJob(uri,
-            previous[uri.toString()]?.sourceType == 'youtube' ||
-                uri.host == 'www.youtube.com'
-                ? RefreshProvider.youtube : RefreshProvider.rss,
-            () async {
-              final subscription = previous[uri.toString()];
-              final now = DateTime.now().toUtc();
-              final token = CancelToken();
-              final elapsed = Stopwatch()..start();
-              _requests.add(token);
-              try {
-                if (!active()) return;
-                if (subscription?.blockedUntil != null && now.isBefore(subscription!.blockedUntil!)) {
-                  _refreshStatus(uri, DiagnosticEvent.refreshSkipped, elapsed);
-                  return;
-                }
-                final result = await _client.fetchConditional(
-                  uri, token,
-                  etag: subscription?.etag,
-                  lastModified: subscription?.lastModified,
-                  discover: discover && subscription == null,
-                );
-                if (!active() || token.isCancelled) {
-                  _refreshStatus(uri,DiagnosticEvent.refreshCancelled,elapsed);
-                  return;
-                }
-                if (result.page != null) {
-                  await db.storePage(
-                    subscription == null ? result.uri : uri, result.page!,
-                    etag: result.etag, lastModified: result.lastModified,
-                    expectedExistingId: subscription?.id,
-                  );
-                } else if (subscription != null) {
-                  await db.markRefreshed(subscription.id);
-                }
-                _refreshStatus(uri,DiagnosticEvent.refreshSuccess,elapsed);
-              } on SourceFailure catch (failure) {
-                _refreshStatus(uri,token.isCancelled ? DiagnosticEvent.refreshCancelled : DiagnosticEvent.refreshFailure,elapsed,failure:failure.type);
-                if (subscription != null && active()) {
-                  final until = failure.retryAfter ??
-                      (failure.type == FailureType.accessDenied ||
-                       failure.type == FailureType.resourceNotFound
-                          ? now.add(const Duration(hours: 1)) : null);
-                  if (until != null) await db.blockSource(subscription.id, until);
-                  if (failure.type == FailureType.accessDenied &&
-                      await (_sync.domain?.isSourceAuthorized(subscription.id) ?? Future.value(false))) {
-                    await _sync.suspend();
+      await scheduler.run(
+        [
+          for (final uri in urls.toSet())
+            RefreshJob(
+              uri,
+              previous[uri.toString()]?.sourceType == 'youtube'
+                  ? RefreshProvider.youtube
+                  : _providerOf(uri),
+              () async {
+                final subscription = previous[uri.toString()];
+                final now = DateTime.now().toUtc();
+                final token = CancelToken();
+                final elapsed = Stopwatch()..start();
+                _requests.add(token);
+                try {
+                  if (!active()) return;
+                  if (subscription?.blockedUntil != null &&
+                      now.isBefore(subscription!.blockedUntil!)) {
+                    _refreshStatus(
+                      uri,
+                      DiagnosticEvent.refreshSkipped,
+                      elapsed,
+                    );
+                    return;
                   }
+                  final result = _providerOf(uri) == RefreshProvider.instagram
+                      ? FeedFetch(
+                          uri,
+                          await instagram.fetchPosts(uri, token),
+                          null,
+                          null,
+                        )
+                      : await _client.fetchConditional(
+                          uri,
+                          token,
+                          etag: subscription?.etag,
+                          lastModified: subscription?.lastModified,
+                          discover: discover && subscription == null,
+                        );
+                  if (!active() || token.isCancelled) {
+                    _refreshStatus(
+                      uri,
+                      DiagnosticEvent.refreshCancelled,
+                      elapsed,
+                    );
+                    return;
+                  }
+                  if (result.page != null) {
+                    await db.storePage(
+                      subscription == null ? result.uri : uri,
+                      result.page!,
+                      etag: result.etag,
+                      lastModified: result.lastModified,
+                      expectedExistingId: subscription?.id,
+                    );
+                  } else if (subscription != null) {
+                    await db.markRefreshed(subscription.id);
+                  }
+                  _refreshStatus(uri, DiagnosticEvent.refreshSuccess, elapsed);
+                } on SourceFailure catch (failure) {
+                  _refreshStatus(
+                    uri,
+                    token.isCancelled
+                        ? DiagnosticEvent.refreshCancelled
+                        : DiagnosticEvent.refreshFailure,
+                    elapsed,
+                    failure: failure.type,
+                  );
+                  if (subscription != null && active()) {
+                    final until =
+                        failure.retryAfter ??
+                        (failure.type == FailureType.accessDenied ||
+                                failure.type == FailureType.resourceNotFound
+                            // A missing Instagram permission is fixed by
+                            // reconnecting: keep only the provider minimum.
+                            ? now.add(
+                                _providerOf(uri) == RefreshProvider.instagram
+                                    ? const Duration(minutes: 15)
+                                    : const Duration(hours: 1),
+                              )
+                            : null);
+                    if (until != null)
+                      await db.blockSource(subscription.id, until);
+                    if (failure.type == FailureType.accessDenied &&
+                        await (_sync.domain?.isSourceAuthorized(
+                              subscription.id,
+                            ) ??
+                            Future.value(false))) {
+                      await _sync.suspend();
+                    }
+                  }
+                  if (active()) {
+                    failures++;
+                    lastFailure = failure.type;
+                  }
+                } catch (_) {
+                  _refreshStatus(uri, DiagnosticEvent.refreshFailure, elapsed);
+                  if (active()) failures++;
+                } finally {
+                  _requests.remove(token);
+                  if (mounted) setState(() => _refreshDone++);
                 }
-                if (active()) failures++;
-              } catch (_) {
-                _refreshStatus(uri,DiagnosticEvent.refreshFailure,elapsed);
-                if (active()) failures++;
-              } finally {
-                _requests.remove(token);
-                if (mounted) setState(() => _refreshDone++);
-              }
-            }),
-      ], active: active, onError: (_, _) { failures++; });
-      if (failures > 0 && active()) _message(labels.refreshFailed);
+              },
+            ),
+          if (stories)
+            RefreshJob(
+              Uri.https('www.instagram.com', '/stories/'),
+              RefreshProvider.instagram,
+              () async {
+                final token = CancelToken();
+                _requests.add(token);
+                try {
+                  await instagram.refreshStories(token);
+                } on SourceFailure catch (failure) {
+                  _log(
+                    token.isCancelled
+                        ? DiagnosticEvent.refreshCancelled
+                        : DiagnosticEvent.refreshFailure,
+                    source: DiagnosticSource.instagram,
+                    failure: failure.type,
+                  );
+                  if (active()) {
+                    failures++;
+                    lastFailure = failure.type;
+                  }
+                } finally {
+                  _requests.remove(token);
+                  if (mounted) setState(() => _refreshDone++);
+                }
+              },
+            ),
+        ],
+        active: active,
+        onError: (_, _) {
+          failures++;
+        },
+      );
+      if (failures > 0 && active()) {
+        _message(
+          !discover
+              ? labels.refreshFailed
+              : _providerOf(urls.single) == RefreshProvider.youtube &&
+                    lastFailure != FailureType.networkUnavailable &&
+                    lastFailure != FailureType.timeout
+              ? labels.youtubeChannelHint
+              : labels.addFailed(_failureLabel(lastFailure, labels)),
+        );
+      }
       if (active()) _sync.schedule();
     } catch (_) {
       if (active()) _message(labels.refreshFailed);
@@ -609,9 +803,45 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   Future<void> _openExternal(String? raw) async {
     final url = webUri(raw);
-    if (url == null || !await launchUrl(url, mode: LaunchMode.externalApplication)) {
-      if (mounted) _message(AppLocalizations.of(context)!.unavailable);
+    if (url == null ||
+        !await launchUrl(url, mode: LaunchMode.externalApplication)) {
+      if (mounted) _message(AppLocalizations.of(context)!.externalFailed);
     }
+  }
+
+  Future<void> _playSocial(SocialMedia video, Uri? original) async {
+    final file = video.url;
+    if (file == null || !mounted || !_active) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => EmbeddedBrowser(
+          url: original ?? Uri.https('www.instagram.com', '/'),
+          player: (_) => directVideoPage(file, poster: video.poster),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _instagramSettings() async {
+    final instagram = ref.read(instagramProvider);
+    final before = instagram.status;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => InstagramSettingsDialog(instagram),
+    );
+    if (!mounted ||
+        before == InstagramStatus.connected ||
+        instagram.status != InstagramStatus.connected)
+      return;
+    // Turn existing bookmarks into feeds at once, without waiting for the
+    // next refresh or for their freshness interval.
+    final sources = await ref.read(databaseProvider).getSubscriptions();
+    if (!mounted) return;
+    await _refresh([
+      for (final source in sources)
+        if (source.enabled && source.sourceType == 'instagram')
+          Uri.parse(source.url),
+    ]);
   }
 
   Future<void> _embedded(FeedEntry entry) async {
@@ -624,16 +854,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         ? int.tryParse(await db.getSetting('playback:' + entry.id) ?? '') ?? 0
         : 0;
     if (!mounted || !_active) return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => EmbeddedBrowser(
-        url: url,
-        videoId: videoId,
-        startSeconds: position,
-        onPosition: isVideo
-            ? (seconds) => db.setSetting('playback:' + entry.id, seconds.toString())
-            : null,
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => EmbeddedBrowser(
+          url: url,
+          player: videoId == null
+              ? null
+              : (start) => youtubePlayerPage(videoId, startSeconds: start),
+          startSeconds: position,
+          onPosition: isVideo
+              ? (seconds) =>
+                    db.setSetting('playback:' + entry.id, seconds.toString())
+              : null,
+        ),
       ),
-    ));
+    );
   }
 
   Future<String?> _askText(String title, String initial) {
@@ -1159,6 +1394,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final options = <String, (String, int, int)>{
       'rss_minutes': (labels.rssMinutes, 5, 1440),
       'youtube_minutes': (labels.youtubeMinutes, 10, 1440),
+      'instagram_minutes': (labels.instagramMinutes, 15, 1440),
       'rss_concurrency': (labels.rssConcurrency, 8, 8),
       'youtube_concurrency': (labels.youtubeConcurrency, 4, 4),
       'rss_per_host': (labels.perHost, 2, 2),
@@ -1289,28 +1525,67 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       context: context,
       builder: (context) => AlertDialog(
         title: Text(labels.settings),
-        content: SingleChildScrollView(child:Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextButton(onPressed:_viewSettings,child:Text(labels.viewSettings)),
-            TextButton(onPressed: () async { await _templates(); }, child: Text(labels.templates)),
-            TextButton(onPressed: _advancedSettings, child: Text(labels.advancedRefresh)),
-            TextButton(onPressed: _storageSettings, child: Text(labels.storageSettings)),
-            TextButton(onPressed: _syncSettings, child: Text(labels.syncSettings)),
-            TextButton(onPressed: _diagnosticSettings, child: Text(labels.diagnostics)),
-            TextButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const SocialPreview())),child:Text(labels.mockSocial)),
-            TextFormField(initialValue: path,
-              decoration: InputDecoration(labelText: labels.vaultPath),
-              onChanged: (v) => path = v),
-            TextFormField(initialValue: attachmentFolder,
-              decoration: InputDecoration(labelText: labels.attachmentFolder),
-              onChanged: (v) => attachmentFolder = v),
-            TextFormField(initialValue: retention,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(labelText: labels.retention),
-              onChanged: (v) => retention = v),
-          ],
-        )),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: _viewSettings,
+                child: Text(labels.viewSettings),
+              ),
+              TextButton(
+                onPressed: () async {
+                  await _templates();
+                },
+                child: Text(labels.templates),
+              ),
+              TextButton(
+                onPressed: _advancedSettings,
+                child: Text(labels.advancedRefresh),
+              ),
+              TextButton(
+                onPressed: _storageSettings,
+                child: Text(labels.storageSettings),
+              ),
+              TextButton(
+                onPressed: _instagramSettings,
+                child: Text(labels.instagramSettings),
+              ),
+              TextButton(
+                onPressed: _syncSettings,
+                child: Text(labels.syncSettings),
+              ),
+              TextButton(
+                onPressed: _diagnosticSettings,
+                child: Text(labels.diagnostics),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SocialPreview(),
+                  ),
+                ),
+                child: Text(labels.mockSocial),
+              ),
+              TextFormField(
+                initialValue: path,
+                decoration: InputDecoration(labelText: labels.vaultPath),
+                onChanged: (v) => path = v,
+              ),
+              TextFormField(
+                initialValue: attachmentFolder,
+                decoration: InputDecoration(labelText: labels.attachmentFolder),
+                onChanged: (v) => attachmentFolder = v,
+              ),
+              TextFormField(
+                initialValue: retention,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: labels.retention),
+                onChanged: (v) => retention = v,
+              ),
+            ],
+          ),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: Text(labels.cancel)),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(labels.confirm)),
@@ -1351,9 +1626,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final article = await db.getArticle(entry.id);
       if (!mounted) return;
       final url = webUri(entry.url);
-      final source = {'video','shortVideo'}.contains(entry.kind) ? ExportSource.youtube : ExportSource.rss;
-      final fallback = formatFeedContent(entry.feedContent,
-        url ?? Uri.parse('https://invalid.invalid/')).markdown;
+      final source = {'video', 'shortVideo'}.contains(entry.kind)
+          ? ExportSource.youtube
+          : _instagramKinds.contains(entry.kind)
+          ? ExportSource.instagram
+          : ExportSource.rss;
+      final fallback = formatFeedContent(
+        entry.feedContent,
+        url ?? Uri.parse('https://invalid.invalid/'),
+      ).markdown;
       final memberships = await db.watchItemMemberships(entry.id).first;
       final folderMemberships = await db.watchFolderMemberships().first;
       final folders = await db.watchFolders().first;
@@ -1629,19 +1910,35 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   @override
   Widget build(BuildContext context) {
     final labels = AppLocalizations.of(context)!;
-    final subscriptions=ref.watch(subscriptionsProvider).valueOrNull??<Subscription>[];
-    final folders=ref.watch(foldersProvider).valueOrNull??<Folder>[];
-    final cards = _listMode == ListMode.cards ||
-        (_listMode == ListMode.automatic && {'youtube','instagram'}.contains(_sourceType ??
-          subscriptions.where((s)=>s.id==_sourceId).firstOrNull?.sourceType));
-    final extent=cards?146.0:80.0;
-    final view=[_filter.name,_sourceType,_sourceId,_folderId,_query,cards].join('|');
-    final changedView=_lastView!=view;
-    _lastView=view;
-    if(changedView) {
-      _windowLimit=100;
-      _loadedWindowLimit=0;
-      _previousWindow=null;
+    final instagram = ref.watch(instagramProvider);
+    final subscriptions =
+        ref.watch(subscriptionsProvider).valueOrNull ?? <Subscription>[];
+    final folders = ref.watch(foldersProvider).valueOrNull ?? <Folder>[];
+    final cards =
+        _listMode == ListMode.cards ||
+        (_listMode == ListMode.automatic &&
+            {'youtube', 'instagram'}.contains(
+              _sourceType ??
+                  subscriptions
+                      .where((s) => s.id == _sourceId)
+                      .firstOrNull
+                      ?.sourceType,
+            ));
+    final extent = cards ? 146.0 : 80.0;
+    final view = [
+      _filter.name,
+      _sourceType,
+      _sourceId,
+      _folderId,
+      _query,
+      cards,
+    ].join('|');
+    final changedView = _lastView != view;
+    _lastView = view;
+    if (changedView) {
+      _windowLimit = 100;
+      _loadedWindowLimit = 0;
+      _previousWindow = null;
     }
     final entries=ref.watch(feedWindowProvider((
       sourceId:_sourceId,folderId:_folderId,sourceType:_sourceType,
@@ -1730,17 +2027,46 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 if (_sync.available && PublicSyncDomain.eligibleSource(source,video:_sync.domain?.includesVideo??false))
                   PopupMenuItem(value:'sync',child:Text(labels.syncAuthorize)),
                 if (source.sourceType == 'youtube')
-                  PopupMenuItem(value:'shorts',child:Text(_hiddenShorts.contains(source.id)?labels.showShorts:labels.hideShorts)),
-                if (source.sourceType == 'instagram')
-                  PopupMenuItem(value:'openProfile',child:Text(labels.instagramOpen))
-                else
-                  PopupMenuItem(value:'refresh',child:Text(labels.refresh)),
-                PopupMenuItem(value:'pause',child:Text(source.enabled ? labels.pause : labels.resume)),
-                PopupMenuItem(value:'rename',child:Text(labels.rename)),
-                PopupMenuItem(value:'read',child:Text(labels.markAllRead)),
-                PopupMenuItem(value:'folders',child:Text(labels.assignFolders)),
-                PopupMenuItem(value:'retention',child:Text(labels.sourceRetention)),
-                PopupMenuItem(value:'delete',child:Text(labels.remove)),
+                  PopupMenuItem(
+                    value: 'shorts',
+                    child: Text(
+                      _hiddenShorts.contains(source.id)
+                          ? labels.showShorts
+                          : labels.hideShorts,
+                    ),
+                  ),
+                if (source.sourceType == 'instagram') ...[
+                  PopupMenuItem(
+                    value: 'openProfile',
+                    child: Text(labels.instagramOpen),
+                  ),
+                  PopupMenuItem(
+                    value: 'shorts',
+                    child: Text(
+                      _hiddenShorts.contains(source.id)
+                          ? labels.showReels
+                          : labels.hideReels,
+                    ),
+                  ),
+                ],
+                if (source.sourceType != 'instagram' ||
+                    instagram.canFetch(Uri.parse(source.url)))
+                  PopupMenuItem(value: 'refresh', child: Text(labels.refresh)),
+                PopupMenuItem(
+                  value: 'pause',
+                  child: Text(source.enabled ? labels.pause : labels.resume),
+                ),
+                PopupMenuItem(value: 'rename', child: Text(labels.rename)),
+                PopupMenuItem(value: 'read', child: Text(labels.markAllRead)),
+                PopupMenuItem(
+                  value: 'folders',
+                  child: Text(labels.assignFolders),
+                ),
+                PopupMenuItem(
+                  value: 'retention',
+                  child: Text(labels.sourceRetention),
+                ),
+                PopupMenuItem(value: 'delete', child: Text(labels.remove)),
               ],
             ),
             onTap: () => setState(() {
@@ -1781,6 +2107,38 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       }
     }
 
+    Widget stories() => instagram.status != InstagramStatus.connected
+        ? Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  instagram.status == InstagramStatus.expired
+                      ? labels.refreshSessionExpired
+                      : labels.storiesUnavailable,
+                  textAlign: TextAlign.center,
+                ),
+                TextButton(
+                  onPressed: _instagramSettings,
+                  child: Text(labels.instagramSettings),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SocialPreview(),
+                    ),
+                  ),
+                  child: Text(labels.mockSocial),
+                ),
+              ],
+            ),
+          )
+        : SocialStoriesView(
+            stories: instagram.stories,
+            onPlay: (story) =>
+                unawaited(_playSocial(story.media, story.permalink)),
+          );
+
     Widget listing() {
       if (entries.isLoading && window==null) {
         return const Center(child: CircularProgressIndicator());
@@ -1788,56 +2146,141 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       if (entries.hasError) {
         return Center(child: Text(labels.refreshFailed));
       }
-      if (_sourceType=='stories') return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        Text(labels.storiesUnavailable),
-        TextButton(onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const SocialPreview())),child:Text(labels.mockSocial)),
-      ]));
-      if (filtered.isEmpty) return Center(child: Text(_sourceType == 'instagram' || subscriptions.any((s) => s.id == _sourceId && s.sourceType == 'instagram') ? labels.instagramManual : labels.empty));
-      return CallbackShortcuts(bindings:{
-        const SingleActivator(LogicalKeyboardKey.keyJ):()=>navigate(1),
-        const SingleActivator(LogicalKeyboardKey.keyK):()=>navigate(-1),
-        const SingleActivator(LogicalKeyboardKey.enter):()=>navigate(0),
-        const SingleActivator(LogicalKeyboardKey.keyM):(){if(selectedEntry!=null) unawaited(_write(()=>db.setRead(selectedEntry.id,byId[selectedEntry.id]?.isRead!=true)));},
-        const SingleActivator(LogicalKeyboardKey.keyS):(){if(selectedEntry!=null) unawaited(_write(()=>db.setSaved(selectedEntry.id,byId[selectedEntry.id]?.saved!=true)));},
-      },child:Focus(focusNode:_listFocus,child:Column(children:[
-        if (_feedOrder.pending>0) TextButton.icon(onPressed:()=>setState(()=>_acceptNew=true),icon:const Icon(Icons.arrow_upward),label:Text(labels.newItems+' (${_feedOrder.pending})')),
-        Expanded(child:ListView.builder(
-        controller:_listScroll,
-        itemExtent:extent,
-        itemCount: displayed.length+(window?.hasMore==true && _windowLimit<100000?1:0),
-        itemBuilder: (context, index) {
-          if(index==displayed.length) {
-            return Center(child:TextButton(onPressed:entries.isLoading?null:()=>setState((){
-              _windowLimit=(_windowLimit+100).clamp(100,100000);
-            }),child:Text(labels.loadMore)));
-          }
-          final entry = displayed[index];
-          final state=byId[entry.id];
-          final date=entry.publishedAt??entry.fetchedAt;
-          final dateLabel=MaterialLocalizations.of(context).formatShortDate(date.toLocal());
-          final tile=ListTile(
-            key:ValueKey(entry.id),
-            selected: entry.id == selectedEntry?.id,
-            leading: Icon({'video','shortVideo'}.contains(entry.kind)
-                ? Icons.play_circle_outline
-                : Icons.article_outlined),
-            title: Text(entry.title,maxLines:cards?3:2,overflow:TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: byId[entry.id]?.isRead == true
-                      ? FontWeight.normal
-                      : FontWeight.bold,
-                )),
-            subtitle:Text(dateLabel,maxLines:1),
-            trailing: Row(mainAxisSize:MainAxisSize.min,children:[
-              if(state?.saved==true) const Icon(Icons.bookmark,size:18),
-              if(state?.exported==true) const Icon(Icons.file_present,size:18),
-            ]),
-            onTap: () { _listFocus.requestFocus(); unawaited(_open(entry)); },
-          );
-          if (!cards) return tile;
-          return Card(key:ValueKey('card:'+entry.id),margin:const EdgeInsets.symmetric(horizontal:8,vertical:5),child:Center(child:tile));
+      if (filtered.isEmpty) {
+        final social =
+            _sourceType == 'instagram' ||
+            subscriptions.any(
+              (s) => s.id == _sourceId && s.sourceType == 'instagram',
+            );
+        return Center(
+          child: Text(
+            social && instagram.status != InstagramStatus.connected
+                ? _bookmarkReason(labels)
+                : labels.empty,
+          ),
+        );
+      }
+      return CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyJ): () => navigate(1),
+          const SingleActivator(LogicalKeyboardKey.keyK): () => navigate(-1),
+          const SingleActivator(LogicalKeyboardKey.enter): () => navigate(0),
+          const SingleActivator(LogicalKeyboardKey.keyM): () {
+            if (selectedEntry != null)
+              unawaited(
+                _write(
+                  () => db.setRead(
+                    selectedEntry.id,
+                    byId[selectedEntry.id]?.isRead != true,
+                  ),
+                ),
+              );
+          },
+          const SingleActivator(LogicalKeyboardKey.keyS): () {
+            if (selectedEntry != null)
+              unawaited(
+                _write(
+                  () => db.setSaved(
+                    selectedEntry.id,
+                    byId[selectedEntry.id]?.saved != true,
+                  ),
+                ),
+              );
+          },
         },
-      ))])));
+        child: Focus(
+          focusNode: _listFocus,
+          child: Column(
+            children: [
+              if (_feedOrder.pending > 0)
+                TextButton.icon(
+                  onPressed: () => setState(() => _acceptNew = true),
+                  icon: const Icon(Icons.arrow_upward),
+                  label: Text(labels.newItems + ' (${_feedOrder.pending})'),
+                ),
+              Expanded(
+                child: ListView.builder(
+                  controller: _listScroll,
+                  itemExtent: extent,
+                  itemCount:
+                      displayed.length +
+                      (window?.hasMore == true && _windowLimit < 100000
+                          ? 1
+                          : 0),
+                  itemBuilder: (context, index) {
+                    if (index == displayed.length) {
+                      return Center(
+                        child: TextButton(
+                          onPressed: entries.isLoading
+                              ? null
+                              : () => setState(() {
+                                  _windowLimit = (_windowLimit + 100).clamp(
+                                    100,
+                                    100000,
+                                  );
+                                }),
+                          child: Text(labels.loadMore),
+                        ),
+                      );
+                    }
+                    final entry = displayed[index];
+                    final state = byId[entry.id];
+                    final date = entry.publishedAt ?? entry.fetchedAt;
+                    final dateLabel = MaterialLocalizations.of(
+                      context,
+                    ).formatShortDate(date.toLocal());
+                    final tile = ListTile(
+                      key: ValueKey(entry.id),
+                      selected: entry.id == selectedEntry?.id,
+                      leading: Icon(switch (entry.kind) {
+                        'video' ||
+                        'shortVideo' ||
+                        'reel' => Icons.play_circle_outline,
+                        'image' => Icons.image_outlined,
+                        'carousel' => Icons.collections_outlined,
+                        _ => Icons.article_outlined,
+                      }),
+                      title: Text(
+                        entry.title,
+                        maxLines: cards ? 3 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: byId[entry.id]?.isRead == true
+                              ? FontWeight.normal
+                              : FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: Text(dateLabel, maxLines: 1),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (state?.saved == true)
+                            const Icon(Icons.bookmark, size: 18),
+                          if (state?.exported == true)
+                            const Icon(Icons.file_present, size: 18),
+                        ],
+                      ),
+                      onTap: () {
+                        _listFocus.requestFocus();
+                        unawaited(_open(entry));
+                      },
+                    );
+                    if (!cards) return tile;
+                    return Card(
+                      key: ValueKey('card:' + entry.id),
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      child: Center(child: tile),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     Widget detail() {
@@ -1850,9 +2293,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final sourceNames = subscriptions.where((s) => itemSources.contains(s.id)).map((s) => s.name).toList()..sort();
       final sourceName = sourceNames.isEmpty ? 'Shard' : sourceNames.first;
       final url = webUri(selectedEntry.url);
-      final formatted = formatFeedContent(selectedEntry.feedContent,
-        url ?? Uri.parse('https://invalid.invalid/'));
-      final plain=_showFeed?formatted.plainText:article?.plainText??formatted.plainText;
+      final formatted = formatFeedContent(
+        selectedEntry.feedContent,
+        url ?? Uri.parse('https://invalid.invalid/'),
+      );
+      final social = _instagramKinds.contains(selectedEntry.kind)
+          ? decodeSocialContent(selectedEntry.feedContent)
+          : null;
+      final plain = _showFeed
+          ? formatted.plainText
+          : article?.plainText ?? formatted.plainText;
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -1874,45 +2324,119 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               ),
             ],
           ),
-          Wrap(children: [
-            TextButton(
-              onPressed: () => setState(() => _showFeed = false),
-              child: Text(labels.reader),
-            ),
-            TextButton(
-              onPressed: () => setState(() => _showFeed = true),
-              child: Text(labels.feedContent),
-            ),
-            if (url != null)
-              TextButton(onPressed: () => _embedded(selectedEntry), child: Text({'video','shortVideo'}.contains(selectedEntry.kind) ? labels.playVideo : labels.original)),
-            if (url != null)
-              TextButton(onPressed: () => _openExternal(url.toString()), child: Text(labels.externalBrowser)),
-            TextButton(
-              onPressed: _exporting ? null : () => _export(selectedEntry, sourceName),
-              child: Text(labels.export),
-            ),
-            TextButton(onPressed: _exporting ? null : () => _export(selectedEntry, sourceName, quick: true), child: Text(labels.quickExport)),
-            if (state?.exported == true) const Icon(Icons.file_present),
-          ]),
+          Wrap(
+            children: [
+              if (selectedEntry.kind == 'article') ...[
+                TextButton(
+                  onPressed: () => setState(() => _showFeed = false),
+                  child: Text(labels.reader),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _showFeed = true),
+                  child: Text(labels.feedContent),
+                ),
+              ],
+              if (url != null)
+                TextButton(
+                  onPressed: () => _embedded(selectedEntry),
+                  child: Text(
+                    {'video', 'shortVideo'}.contains(selectedEntry.kind)
+                        ? labels.playVideo
+                        : labels.original,
+                  ),
+                ),
+              if (url != null)
+                TextButton(
+                  onPressed: () => _openExternal(url.toString()),
+                  child: Text(labels.externalBrowser),
+                ),
+              TextButton(
+                onPressed: _exporting
+                    ? null
+                    : () => _export(selectedEntry, sourceName),
+                child: Text(labels.export),
+              ),
+              TextButton(
+                onPressed: _exporting
+                    ? null
+                    : () => _export(selectedEntry, sourceName, quick: true),
+                child: Text(labels.quickExport),
+              ),
+              if (state?.exported == true) const Icon(Icons.file_present),
+            ],
+          ),
           if (_articleLoading) const LinearProgressIndicator(),
-          if(plain.isNotEmpty) Wrap(crossAxisAlignment:WrapCrossAlignment.center,children:[
-            Text(labels.readingTime+' ~ '+readingMinutes(plain).toString()+' min'),
-            TextButton.icon(onPressed:()=>showDialog<void>(context:context,builder:(_)=>ArticleSearchDialog(plain)),
-              icon:const Icon(Icons.search),label:Text(labels.articleSearch)),
-          ]),
-          Text(article == null || _showFeed ? labels.partial : labels.extracted,
-            style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 12),
-          Center(child:ConstrainedBox(constraints:BoxConstraints(maxWidth:_readerWidth),
-            child:Theme(data:Theme.of(context).copyWith(textTheme:Theme.of(context).textTheme.apply(fontSizeFactor:_readerScale)),
-            child:MarkdownBody(
-            data: _showFeed ? formatted.markdown : article?.markdown ?? formatted.markdown,
-            selectable: true,
-            onTapLink: (_, href, _) => unawaited(_openExternal(href)),
-            sizedImageBuilder: (image) => CachedArticleImage(
-              key: ValueKey(image.uri), uri: image.uri, alt: image.alt ?? '',
+          if (plain.isNotEmpty && selectedEntry.kind == 'article')
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  labels.readingTime +
+                      ' ~ ' +
+                      readingMinutes(plain).toString() +
+                      ' min',
+                ),
+                TextButton.icon(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => ArticleSearchDialog(plain),
+                  ),
+                  icon: const Icon(Icons.search),
+                  label: Text(labels.articleSearch),
+                ),
+              ],
             ),
-          )))),
+          if (selectedEntry.kind == 'article')
+            Text(
+              article == null || _showFeed ? labels.partial : labels.extracted,
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          const SizedBox(height: 12),
+          Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: _readerWidth),
+              child: Theme(
+                data: Theme.of(context).copyWith(
+                  textTheme: Theme.of(
+                    context,
+                  ).textTheme.apply(fontSizeFactor: _readerScale),
+                ),
+                child: social != null
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Center(
+                            child: SocialMediaView(
+                              key: ValueKey('media:' + selectedEntry.id),
+                              media: social.media,
+                              onPlay: (video) =>
+                                  unawaited(_playSocial(video, url)),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          SelectableText(
+                            social.caption,
+                            textScaler: TextScaler.linear(_readerScale),
+                          ),
+                        ],
+                      )
+                    : MarkdownBody(
+                        softLineBreak: true,
+                        data: _showFeed
+                            ? formatted.markdown
+                            : article?.markdown ?? formatted.markdown,
+                        selectable: true,
+                        onTapLink: (_, href, _) =>
+                            unawaited(_openExternal(href)),
+                        sizedImageBuilder: (image) => CachedArticleImage(
+                          key: ValueKey(image.uri),
+                          uri: image.uri,
+                          alt: image.alt ?? '',
+                        ),
+                      ),
+              ),
+            ),
+          ),
           if ({'video','shortVideo'}.contains(selectedEntry.kind))
             Text(selectedEntry.kind=='shortVideo'?labels.confirmedShort:labels.unknownVideoKind),
           if ({'video','shortVideo'}.contains(selectedEntry.kind))
@@ -2004,6 +2528,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         builder: (context, constraints) {
           if (_fullDetail && selectedEntry!=null) return detail();
           if (constraints.maxWidth < 600) {
+            if (_sourceType == 'stories') return stories();
             return selectedEntry == null
                 ? listing()
                 : Column(
@@ -2026,9 +2551,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 SizedBox(width: _navigationWidth.clamp(160.0,340.0), child: navigation()),
                 handle((delta)=>setState(()=>_navigationWidth=(_navigationWidth+delta).clamp(160.0,340.0))),
               ],
-              SizedBox(width: _listWidth.clamp(220.0,constraints.maxWidth>=1200?540.0:constraints.maxWidth*0.55), child: listing()),
-              handle((delta)=>setState(()=>_listWidth=(_listWidth+delta).clamp(220.0,540.0))),
-              Expanded(child: detail()),
+              if (_sourceType == 'stories')
+                Expanded(child: stories())
+              else ...[
+                SizedBox(width: _listWidth.clamp(220.0,constraints.maxWidth>=1200?540.0:constraints.maxWidth*0.55), child: listing()),
+                handle((delta)=>setState(()=>_listWidth=(_listWidth+delta).clamp(220.0,540.0))),
+                Expanded(child: detail()),
+              ],
             ],
           );
         },

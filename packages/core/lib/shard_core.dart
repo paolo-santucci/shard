@@ -18,6 +18,8 @@ enum FailureType {
   unsupportedContent,
   cancelled,
   storageError,
+  // Keep last: diagnostics store the position of each value.
+  sessionExpired,
 }
 
 final class SourceFailure implements Exception {
@@ -144,14 +146,31 @@ final class UserItemState {
   final bool exported;
 }
 
+/// Addresses are often pasted without a scheme, as browsers display them.
+/// Only the two known providers are completed; other input stays unchanged.
+String completeSourceInput(String raw) {
+  final input = raw.trim();
+  return RegExp(
+        r'^(www\.|m\.)?(youtube|instagram)\.com/',
+        caseSensitive: false,
+      ).hasMatch(input)
+      ? 'https://' + input
+      : input;
+}
 
 /// Recognize a profile bookmark, never a post, story, login or API endpoint.
+/// Query and fragment are dropped: the Share button always adds tracking.
 /// No request or authentication is performed by this parser.
 Uri? instagramProfile(String raw) {
   final uri = webUri(raw);
-  if (uri == null || uri.scheme != 'https' ||
-      !{'instagram.com','www.instagram.com'}.contains(uri.host.toLowerCase()) ||
-      uri.hasPort || uri.hasQuery || uri.hasFragment) return null;
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      !{
+        'instagram.com',
+        'www.instagram.com',
+      }.contains(uri.host.toLowerCase()) ||
+      uri.hasPort)
+    return null;
   final parts = uri.pathSegments.where((p) => p.isNotEmpty).toList();
   if (parts.length != 1) return null;
   final name = parts.single.toLowerCase();

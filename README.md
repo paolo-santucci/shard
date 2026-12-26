@@ -26,7 +26,7 @@ cd apps/reader
 flutter run -d linux
 ```
 
-The current build is an integrated Linux prototype in development, not a fully validated release. It supports public RSS/Atom and YouTube channel-ID feeds, local search and organization, Obsidian export with templates and authorized attachments, configurable foreground refresh and retention, offline backup/restore and an opt-in experimental public RSS WebDAV workspace. Instagram profile bookmarks open manually in the browser; automated Instagram acquisition and YouTube transcript retrieval remain unavailable. See [implementation status](docs/IMPLEMENTATION_STATUS.md), [recovery instructions](docs/BACKUP.md) and [provider gate report](docs/PROVIDER_GATES.md) for precise limitations. No backend, background service or telemetry.
+The current build is an integrated Linux prototype in development, not a fully validated release. It supports public RSS/Atom and YouTube channel-ID feeds, local search and organization, Obsidian export with templates and authorized attachments, configurable foreground refresh and retention, offline backup/restore and an opt-in experimental public RSS WebDAV workspace. Instagram is experimental and opt-in: with your own Meta token it reads your posts and stories, or public professional profiles; otherwise profiles are bookmarks. Neither provider has been tested live yet: see the [test guide](docs/PROVIDER_TESTING.md). YouTube transcripts remain unavailable. See [implementation status](docs/IMPLEMENTATION_STATUS.md), [recovery instructions](docs/BACKUP.md) and [provider gate report](docs/PROVIDER_GATES.md) for precise limitations. No backend, background service or telemetry.
 
 ## Documentation
 
@@ -38,6 +38,7 @@ The current build is an integrated Linux prototype in development, not a fully v
 - [Backlog](docs/BACKLOG.md)
 - [Decision log](docs/adr/README.md)
 - [Open issues](docs/OPEN_ISSUES.md)
+- [Testing YouTube and Instagram](docs/PROVIDER_TESTING.md)
 - [Agent instructions](AGENTS.md)
 - [References](docs/REFERENCES.md)
 

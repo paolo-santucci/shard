@@ -23,12 +23,27 @@ class FixtureAdapter implements HttpClientAdapter {
 
 void main() {
   test('handles only from bare input or exact YouTube URL', () {
-    expect(youtubeHandle('@Example'),'@Example');
-    expect(youtubeHandle('https://www.youtube.com/@Example/'),'@Example');
-    for(final value in ['https://youtube.com.evil.test/@Example',
-      'https://youtube.com/@Example/videos','https://youtube.com/@Example?token=x',
-      'http://youtube.com/@Example','@a']) {
-      expect(youtubeHandle(value),isNull);
+    expect(youtubeHandle('@Example'), '@Example');
+    expect(youtubeHandle('https://www.youtube.com/@Example/'), '@Example');
+    for (final value in [
+      'https://youtube.com.evil.test/@Example',
+      'https://youtube.com/@Example/unknown',
+      'https://youtube.com/watch?v=@Example',
+      'http://youtube.com/@Example',
+      '@a',
+    ]) {
+      expect(youtubeHandle(value), isNull);
+    }
+  });
+
+  test('share links and channel tabs resolve to the same handle', () {
+    for (final value in [
+      'https://youtube.com/@Example?si=abc',
+      'https://m.youtube.com/@Example',
+      'https://www.youtube.com/@Example/videos',
+      'https://www.youtube.com/@Example/shorts?x=1',
+    ]) {
+      expect(youtubeHandle(value), '@Example');
     }
   });
 

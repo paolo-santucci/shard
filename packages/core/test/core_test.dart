@@ -25,14 +25,44 @@ void main() {
         isNot(stableArticleId(b, 'same', null)));
   });
 
+  test('Instagram share links lose their tracking parameters', () {
+    expect(
+      instagramProfile(
+        'https://www.instagram.com/example?igsh=abc&utm_source=qr#x',
+      ).toString(),
+      'https://www.instagram.com/example/',
+    );
+  });
+
+  test('provider addresses may omit the scheme, other input is unchanged', () {
+    expect(
+      completeSourceInput(' www.instagram.com/example '),
+      'https://www.instagram.com/example',
+    );
+    expect(
+      completeSourceInput('youtube.com/@Example'),
+      'https://youtube.com/@Example',
+    );
+    for (final value in [
+      '@Example',
+      'example.org/feed',
+      'https://youtube.com/x',
+      'youtube.com.evil.test/x',
+    ]) {
+      expect(completeSourceInput(value), value);
+    }
+  });
+
   test('Instagram bookmarks accept profiles only', () {
     expect(instagramProfile('https://instagram.com/Example.Name/').toString(),
       'https://www.instagram.com/example.name/');
     for (final value in [
-      'https://instagram.com/p/123/', 'https://instagram.com/accounts/',
-      'https://instagram.com/stories/example/', 'https://instagram.com/reels/',
-      'https://instagram.com/example/?token=secret',
-      'https://instagram.com.evil.example/example/', 'http://instagram.com/example/',
+      'https://instagram.com/p/123/',
+      'https://instagram.com/accounts/',
+      'https://instagram.com/stories/example/',
+      'https://instagram.com/reels/',
+      'https://instagram.com.evil.example/example/',
+      'http://instagram.com/example/',
     ]) {
       expect(instagramProfile(value), isNull);
     }

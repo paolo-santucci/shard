@@ -370,51 +370,135 @@ void main() {
     expect(await db.watchItemMemberships('a').first,hasLength(2));
   });
 
-  test('verified canonical groups are reversible and preserve wire IDs, source links and state', () async {
-    final db=ReaderDatabase(NativeDatabase.memory());
-    addTearDown(db.close);
-    final source=Uri.parse('https://example.test/a.rss');
-    final other=Uri.parse('https://example.test/b.rss');
-    final canonical=Uri.parse('https://example.test/article');
-    final alias=Uri.parse('https://example.test/alternate?edition=1');
-    String id(Uri uri)=>stableArticleId(source,'',uri);
-    final a=id(alias);
-    final c=id(canonical);
-    final date=DateTime.utc(2026,1,1);
-    FeedPage page(Uri url,String title)=>FeedPage(title:title,sourceType:SourceType.rss,
-      items:[FeedItem(id:id(url),externalId:title,title:title,kind:ContentKind.article,
-        fetchedAt:date,publishedAt:date,url:url,feedContent:title)]);
-    await db.storePage(source,page(alias,'Alias quasar'));
-    await db.storePage(other,page(canonical,'Canonical'));
-    await db.setSaved(a,true);
-    await db.setRead(c,true);
-    await db.recordExport(a,'RSS/Alias.md','hash');
-    final text='Independent identical extract. '*20;
-    FeedWindowQuery query({String? sourceId,String filter='all',String search=''})=>
-      (sourceId:sourceId,folderId:null,sourceType:null,filter:filter,search:search,
-      hiddenShorts:'[]',limit:100,after:null);
-    await db.storeArticle(a,text,text,canonical);
-    expect((await db.watchFeedWindow(query()).first).rows.length,2);
-    await db.storeArticle(c,text,text,canonical);
-    final grouped=(await db.watchFeedWindow(query()).first).rows.single;
-    expect(grouped.entry.id,c);
-    expect(grouped.state.saved,isTrue);
-    expect(grouped.state.isRead,isFalse);
-    expect(grouped.state.exported,isTrue);
-    expect((await db.watchEntryView(a).first)?.entry.id,c);
-    expect(await db.watchItemMemberships(c).first,hasLength(2));
-    expect((await db.watchFeedWindow(query(sourceId:source.toString(),search:'quasar')).first).rows.single.entry.id,c);
-    expect(await db.watchEntries().first,hasLength(2));
-    expect(await db.applyRetention(DateTime.utc(2026,12,8)),0);
-    await db.markSubscriptionRead(source.toString());
-    expect((await db.watchEntryView(c).first)?.state.isRead,isTrue);
-    await db.setSaved(c,false);
-    // Persisted enrollment disables the projection without deleting records.
-    await db.setSetting('sync_domain','fixture',emitSync:false);
-    expect((await db.watchFeedWindow(query()).first).rows.length,2);
-    expect((await db.watchStates().first).every((s)=>s.isRead && !s.saved),isTrue);
-    expect((await db.select(db.exportRecords).get()).single.itemId,a);
-  });
+  test(
+    'hidden short videos cover Reels of that profile only, saved ones stay',
+    () async {
+      final db = ReaderDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      FeedPage page(String name) => FeedPage(
+        title: name,
+        sourceType: SourceType.instagram,
+        items: [
+          for (final kind in [ContentKind.reel, ContentKind.carousel])
+            FeedItem(
+              id: 'instagram:' + name + kind.name,
+              externalId: name + kind.name,
+              title: name,
+              kind: kind,
+              fetchedAt: DateTime.utc(2026, 12, 26),
+            ),
+        ],
+      );
+      final a = Uri.parse('https://www.instagram.com/a/');
+      await db.storePage(a, page('a'));
+      await db.storePage(Uri.parse('https://www.instagram.com/b/'), page('b'));
+      Future<List<String>> visible(String filter) async =>
+          (await db.watchFeedWindow((
+            sourceId: null,
+            folderId: null,
+            sourceType: 'instagram',
+            filter: filter,
+            search: '',
+            hiddenShorts: '["' + a.toString() + '"]',
+            limit: 10,
+            after: null,
+          )).first).rows.map((r) => r.entry.id).toList();
+      expect(await visible('all'), [
+        'instagram:acarousel',
+        'instagram:bcarousel',
+        'instagram:breel',
+      ]);
+      await db.setSaved('instagram:areel', true);
+      expect(await visible('saved'), ['instagram:areel']);
+    },
+  );
+
+  test(
+    'verified canonical groups are reversible and preserve wire IDs, source links and state',
+    () async {
+      final db = ReaderDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final source = Uri.parse('https://example.test/a.rss');
+      final other = Uri.parse('https://example.test/b.rss');
+      final canonical = Uri.parse('https://example.test/article');
+      final alias = Uri.parse('https://example.test/alternate?edition=1');
+      String id(Uri uri) => stableArticleId(source, '', uri);
+      final a = id(alias);
+      final c = id(canonical);
+      final date = DateTime.utc(2026, 1, 1);
+      FeedPage page(Uri url, String title) => FeedPage(
+        title: title,
+        sourceType: SourceType.rss,
+        items: [
+          FeedItem(
+            id: id(url),
+            externalId: title,
+            title: title,
+            kind: ContentKind.article,
+            fetchedAt: date,
+            publishedAt: date,
+            url: url,
+            feedContent: title,
+          ),
+        ],
+      );
+      await db.storePage(source, page(alias, 'Alias quasar'));
+      await db.storePage(other, page(canonical, 'Canonical'));
+      await db.setSaved(a, true);
+      await db.setRead(c, true);
+      await db.recordExport(a, 'RSS/Alias.md', 'hash');
+      final text = 'Independent identical extract. ' * 20;
+      FeedWindowQuery query({
+        String? sourceId,
+        String filter = 'all',
+        String search = '',
+      }) => (
+        sourceId: sourceId,
+        folderId: null,
+        sourceType: null,
+        filter: filter,
+        search: search,
+        hiddenShorts: '[]',
+        limit: 100,
+        after: null,
+      );
+      await db.storeArticle(a, text, text, canonical);
+      expect((await db.watchFeedWindow(query()).first).rows.length, 2);
+      await db.storeArticle(c, text, text, canonical);
+      final grouped = (await db.watchFeedWindow(query()).first).rows.single;
+      expect(grouped.entry.id, c);
+      expect(grouped.state.saved, isTrue);
+      expect(grouped.state.isRead, isFalse);
+      expect(grouped.state.exported, isTrue);
+      expect((await db.watchEntryView(a).first)?.entry.id, c);
+      expect(await db.watchItemMemberships(c).first, hasLength(2));
+      expect(
+        (await db
+                .watchFeedWindow(
+                  query(sourceId: source.toString(), search: 'quasar'),
+                )
+                .first)
+            .rows
+            .single
+            .entry
+            .id,
+        c,
+      );
+      expect(await db.watchEntries().first, hasLength(2));
+      expect(await db.applyRetention(DateTime.utc(2026, 12, 8)), 0);
+      await db.markSubscriptionRead(source.toString());
+      expect((await db.watchEntryView(c).first)?.state.isRead, isTrue);
+      await db.setSaved(c, false);
+      // Persisted enrollment disables the projection without deleting records.
+      await db.setSetting('sync_domain', 'fixture', emitSync: false);
+      expect((await db.watchFeedWindow(query()).first).rows.length, 2);
+      expect(
+        (await db.watchStates().first).every((s) => s.isRead && !s.saved),
+        isTrue,
+      );
+      expect((await db.select(db.exportRecords).get()).single.itemId, a);
+    },
+  );
 
   test('canonical evidence rejects unequal extracts and foreign origins, rechecks updated content', () async {
     final db=ReaderDatabase(NativeDatabase.memory());

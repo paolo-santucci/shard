@@ -7,7 +7,7 @@
   "unread": "Unread",
   "add": "Add feed",
   "refresh": "Refresh",
-  "feedUrl": "Public RSS/Atom URL, YouTube channel ID or Instagram profile URL",
+  "feedUrl": "Public RSS/Atom URL, YouTube handle or channel ID, Instagram profile URL",
   "cancel": "Cancel",
   "missingExportImages": "Some images are unavailable",
   "missingExportImagesExplanation": "Some requested images are not available in the local cache. No images will be downloaded for this export. Images not copied to the vault will remain links.",
@@ -125,8 +125,8 @@
   "syncDisconnect": "Disconnect credentials",
   "syncAuthorize": "Authorize for test sync",
   "syncLegacyScope": "Legacy workspace: subscriptions and reading state only; no article content.",
-  "instagramInvalid": "Enter an HTTPS Instagram profile URL without query parameters.",
-  "instagramManual": "Manual profile bookmark; automatic posts and stories unavailable.",
+  "instagramInvalid": "Enter the address of an Instagram profile, not of a post or a story.",
+  "instagramManual": "Bookmark only. Connect Instagram in Settings to read posts.",
   "instagramOpen": "Open Instagram profile",
   "diagnostics": "Local diagnostics",
   "diagnosticsPrivacy": "Only event types, UTC times, source categories, duration and numeric failure codes. Kept for seven calendar days, at most 20 MB. Nothing is sent remotely.",
@@ -173,7 +173,7 @@
   "toggleNavigation": "Toggle navigation",
   "fullDetail": "Full-screen detail",
   "stories": "Stories",
-  "storiesUnavailable": "Automatic story retrieval is unavailable. Open an Instagram profile manually.",
+  "storiesUnavailable": "Connect Instagram in Settings to see the stories of your own account. Other profiles' stories have no official access.",
   "hideShorts": "Hide confirmed Shorts",
   "showShorts": "Show confirmed Shorts",
   "confirmedShort": "Confirmed Short",
@@ -209,5 +209,86 @@
   "articleMatches": "Matches",
   "readerTextSize": "Reader text size",
   "readerTextWidth": "Reader column width",
-  "readingTime": "Estimated reading time"
+  "readingTime": "Estimated reading time",
+  "close": "Close",
+  "reload": "Reload",
+  "playerStopped": "Playback stopped while the window was hidden.",
+  "playerNotFound": "This video was removed or is private.",
+  "playerNotEmbeddable": "The owner does not allow playback outside YouTube.",
+  "playerError": "The YouTube player reported error {code}.",
+  "@playerError": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "externalFailed": "The external browser could not be opened.",
+  "addFailed": "Source not added: {reason}",
+  "@addFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "youtubeChannelHint": "YouTube did not return a channel feed. Paste the channel ID instead: on the channel page choose Share channel, then Copy channel ID.",
+  "refreshNoConnection": "No connection",
+  "refreshUnsupported": "Content not supported",
+  "refreshSessionExpired": "Session expired: reconnect Instagram in Settings",
+  "instagramSettings": "Instagram (experimental)",
+  "instagramDisconnected": "Not connected. Profiles are bookmarks to open by hand.",
+  "instagramExpired": "The token has expired or was revoked. Generate a new one and connect again.",
+  "instagramConnectedOwn": "Connected as @{username}: your own posts and stories.",
+  "@instagramConnectedOwn": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "instagramConnectedDiscovery": "Connected as @{username}: public professional profiles and your own stories.",
+  "@instagramConnectedDiscovery": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "instagramRequirements": "Uses only Meta's official API. You need a professional Instagram account (free) and a token generated with your own Meta app.",
+  "instagramAccessOwn": "Only my account",
+  "instagramAccessOwnDetail": "Token from Instagram API with Instagram Login",
+  "instagramAccessDiscovery": "Also other public professional profiles",
+  "instagramAccessDiscoveryDetail": "Token from Instagram API with Facebook Login; your account must be linked to a Facebook Page",
+  "instagramToken": "Access token",
+  "instagramConsent": "I use my own account and app, within Meta's terms. The token is stored only in the system keyring.",
+  "instagramConnect": "Connect",
+  "instagramDisconnect": "Disconnect",
+  "instagramChooseAccount": "Choose the account",
+  "instagramTokenRejected": "Token not valid or expired.",
+  "instagramPermissionMissing": "The token lacks a required permission.",
+  "instagramNoAccount": "No professional Instagram account is linked to this token.",
+  "instagramUnreachable": "Instagram cannot be reached. Check the connection.",
+  "instagramConnectFailed": "Instagram refused the connection.",
+  "instagramKeyringFailed": "The system keyring is not available. Unlock it and try again.",
+  "instagramNotCovered": "This connection reads only your own account. Open the profile by hand.",
+  "instagramMinutes": "Instagram minimum refresh interval (minutes)",
+  "hideReels": "Hide Reels",
+  "showReels": "Show Reels",
+  "previousMedia": "Previous slide",
+  "nextMedia": "Next slide",
+  "previousStory": "Previous story",
+  "nextStory": "Next story",
+  "storiesEmpty": "No active stories on the connected account.",
+  "storyExpires": "Expires {time}",
+  "@storyExpires": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "socialImageUnavailable": "Image not available. Refresh to renew its address.",
+  "socialMediaWithheld": "Instagram does not provide this file. Open the original.",
+  "videoFileUnplayable": "This video cannot be played here. Refresh the profile to renew its address; if it still fails, the system may lack an H.264 decoder for GStreamer."
 }

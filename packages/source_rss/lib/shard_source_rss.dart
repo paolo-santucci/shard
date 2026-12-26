@@ -89,16 +89,23 @@ String _atomContent(XmlElement? element) {
 }
 
 /// Preserve only declared image previews, not playable media enclosures.
-String _withMedia(XmlElement node,Uri base,String markup) {
-  final media=node.descendants.whereType<XmlElement>().where(_isMedia).toList();
-  if(media.isEmpty) return markup;
-  var result=markup;
-  if(result.trim().isEmpty) {
-    final descriptions=media.where((e)=>e.name.local=='description');
-    if(descriptions.isNotEmpty) {
-      final description=descriptions.first;
-      result=description.getAttribute('type')=='html'
-          ? description.innerText : const HtmlEscape().convert(description.innerText);
+String _withMedia(XmlElement node, Uri base, String markup) {
+  final media = node.descendants
+      .whereType<XmlElement>()
+      .where(_isMedia)
+      .toList();
+  if (media.isEmpty) return markup;
+  var result = markup;
+  if (result.trim().isEmpty) {
+    final descriptions = media.where((e) => e.name.local == 'description');
+    if (descriptions.isNotEmpty) {
+      final description = descriptions.first;
+      // YouTube puts multi-line plain text here; markup would join the lines.
+      result = description.getAttribute('type') == 'html'
+          ? description.innerText
+          : const HtmlEscape()
+                .convert(description.innerText.trim())
+                .replaceAll('\n', '<br>');
     }
   }
   final existing=<Uri>{};
@@ -205,13 +212,17 @@ FeedPage parseFeed(String xml, Uri feedUrl, DateTime now) {
   );
 }
 
+const youtubeHosts = {'youtube.com', 'www.youtube.com', 'm.youtube.com'};
+
+/// A bare channel ID, or a channel address including any of its tabs.
 Uri? youtubeChannelFeed(String input) {
   final uri = webUri(input);
-  final id = uri != null &&
-          (uri.host == 'youtube.com' || uri.host == 'www.youtube.com') &&
-          uri.pathSegments.length == 2 &&
+  final id =
+      uri != null &&
+          youtubeHosts.contains(uri.host) &&
+          uri.pathSegments.length >= 2 &&
           uri.pathSegments.first == 'channel'
-      ? uri.pathSegments.last
+      ? uri.pathSegments[1]
       : input.trim();
   if (!RegExp(r'^UC[A-Za-z0-9_-]{22}$').hasMatch(id)) return null;
   return Uri.https('www.youtube.com', '/feeds/videos.xml', {'channel_id': id});

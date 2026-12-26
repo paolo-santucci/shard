@@ -16,6 +16,7 @@ dependencies:
   dio: 5.9.0
   shard_core: any
   shard_source_rss: any
+  shard_source_instagram: any
   shard_persistence: any
   shard_content_processing: any
   shard_content_export: any
