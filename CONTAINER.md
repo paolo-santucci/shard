@@ -266,10 +266,15 @@ dependency changes, update the Containerfile, `linux.yml` and
 
 | Trigger | Builds and tests | Publishes |
 | --- | --- | --- |
-| Push to `main` touching `container/**`, `.dockerignore`, `.gitmodules`, `.flutter-version`, a `pubspec.yaml`, `pubspec.lock`, `scripts/bootstrap.sh`, `scripts/check.sh` or the workflow | yes | `latest`, `sha-<commit>` |
+| Push to `main` touching `container/**`, `.dockerignore`, `.gitmodules`, `.flutter-version` or the workflow | yes | `latest`, `sha-<commit>` |
 | Pull request to `main` touching the same paths | yes | no |
 | Weekly schedule (Monday 05:17 UTC): Fedora updates | yes | `latest`, `sha-<commit>`, `YYYYMMDD` |
 | Manual run (**Actions → Container image → Run workflow**) | yes | when run on `main` |
+
+The image is the environment, not the application: a change to the sources,
+to a `pubspec.yaml`, `pubspec.lock` or the scripts in `scripts/`, or to any other file outside the paths above does not
+rebuild it. The seeds catch up at the weekly rebuild; until then the
+bootstrap and the package manager fetch what is missing.
 
 Every run lints the scripts in `container/` with shellcheck (following the
 common frameworks), executes the
