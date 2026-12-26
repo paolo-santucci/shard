@@ -18,6 +18,7 @@ no Android or iOS work until the Linux prototype is complete (`AGENTS.md`).
 - [Use it with airtight-box](#use-it-with-airtight-box) (recommended for agents)
 - [Use it with Podman](#use-it-with-podman)
 - [Use it with Docker](#use-it-with-docker)
+- [Cloud](#cloud) (Claude Code cloud sessions)
 - [Bootstrap](#bootstrap)
 - [Smoke tests](#smoke-tests)
 - [Desktop UI, media and secure storage](#desktop-ui-media-and-secure-storage)
@@ -153,6 +154,67 @@ The development user is uid 1000: the checkout must be writable by uid 1000
 (or pass `--user "$(id -u):$(id -g)"`; Flutter itself stays usable because
 `/etc/gitconfig` marks `/opt/flutter` safe). Building the image needs BuildKit
 (`docker buildx`).
+
+## Cloud
+
+How to run the image in a Claude Code cloud session: an ephemeral Ubuntu
+machine where the agent is root, Docker is the engine and HTTPS leaves through
+a proxy that allows only listed hosts. The [Docker](#use-it-with-docker)
+command alone is not enough there.
+
+**Once per cloud environment:** allow `pkg-containers.githubusercontent.com`
+in its network settings. `ghcr.io` serves the manifest, but the layers come
+from that host.
+
+**Once per session**, from the checkout, as root:
+
+```bash
+image=ghcr.io/paolo-santucci/shard:latest
+
+docker info >/dev/null 2>&1 || { (dockerd >/tmp/dockerd.log 2>&1 &); sleep 5; }
+
+# The Docker daemon does not use the session proxy, so `docker pull` cannot
+# reach the layers. skopeo does use it.
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+    command -v skopeo >/dev/null || { apt-get update && apt-get install -y skopeo; }
+    archive=$(mktemp -d)/shard.tar
+    skopeo copy "docker://$image" "docker-archive:$archive:$image"
+    docker load -i "$archive"
+    rm "$archive"
+fi
+
+git config --global --add safe.directory "$PWD"   # root still uses git here
+chown -R 1000:1000 "$PWD"                         # dev must be able to write
+
+docker run -d --init --name shard --network host \
+    --memory 12g --pids-limit 4096 \
+    -v "$PWD":/workspace -v shard-home:/home/dev \
+    -v /root/.ccr/agent-proxy-ca.crt:/etc/pki/ca-trust/source/anchors/cloud-proxy-ca.crt:ro \
+    -e HTTPS_PROXY -e https_proxy -e NO_PROXY -e no_proxy \
+    "$image" sleep infinity
+docker exec --user root shard update-ca-trust
+
+docker exec -w /workspace shard bash -lc 'shard-bootstrap --non-interactive --skip-smoke-test'
+docker exec -w /workspace shard bash -lc 'shard-smoke-test --full'
+```
+
+| Option | Why |
+| --- | --- |
+| `--init` | Reaps the processes that builds and tests leave behind; `sleep` does not |
+| `--network host` | The proxy listens on the session's `127.0.0.1` |
+| `-e HTTPS_PROXY ...` | Passes the session's values by name, so no address is written down |
+| `agent-proxy-ca.crt` + `update-ca-trust` | The proxy re-signs TLS: Fedora's trust store must know its certificate. Never disable TLS verification instead |
+
+- Run Flutter, Dart and the project scripts through
+  `docker exec -w /workspace shard bash -lc '...'`. Files that root creates or
+  edits in the checkout from outside may belong to root: repeat the `chown`
+  if `dev` gets `Permission denied`.
+- The bootstrap leaves the git identity and the GitHub login as `TODO`, and
+  the smoke test warns about `gh`, the display, the GPU and the session bus.
+  This is expected: commit and push from the session, outside the container.
+- The container, its home volume and the image are lost with the session.
+- Reference run (4 CPUs, 15 GB of RAM): image download and load 45 s,
+  bootstrap 30 s, full smoke test 1 min 54 s, 0 failures.
 
 ## Bootstrap
 
