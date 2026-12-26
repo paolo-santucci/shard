@@ -39,3 +39,5 @@ Accepted denotes confirmed choices; proposed implementation details are not meas
 - [ADR-026: Versioned canonical equivalence in V6](ADR-026.md) - Implementation decision
 
 - [ADR-027: Retain recoverable public saved items after source deletion](ADR-027.md) - Implementation decision
+
+- [ADR-028: Official, opt-in Instagram access](ADR-028.md) - Implementation decision

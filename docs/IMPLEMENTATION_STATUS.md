@@ -237,3 +237,9 @@ M6-02 / EXP-06: schema-v5 history now has item/destination-bound keyset pages wi
 ## Destination-aware export history selection (2026-12-11)
 
 M6-02 / EXP-06: wire the current registered vault's scoped keyset pages into the export workflow with an explicit scope choice when unbound projection records also exist. Retain the unbound consent warning and separate collision confirmation; scoped history also requires explicit inspection. Add EN/IT labels and widget fixtures for scope selection and scoped consent. Older destination registrations remain inaccessible as scoped history. CI pending.
+
+## YouTube review and official Instagram access (2026-12-26)
+
+YouTube, reviewed and corrected: a finished video restarts from zero; opening without playing keeps the saved position; the player can be reloaded after minimising or an error; error codes 100, 101 and 150 have their own message; a failed player script is reported; links inside the player open externally; shared channel addresses are accepted; descriptions keep line breaks.
+
+Instagram (ADR-028): opt-in connection through the official API, posts, carousels, Reels, own stories in memory, Reel filter and vault export. Tests use synthetic data; the real application was run against local imitations of both services. No live provider test, no H.264 playback. Next: [PROVIDER_TESTING.md](PROVIDER_TESTING.md).
